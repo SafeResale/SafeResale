@@ -128,7 +128,7 @@ async def create_session(body: dict, request: Request, user=Depends(get_current_
     existing = await db.diagnosis_sessions.find_one(
         {"listing_id": oid, "state": {"$in": ["token_generated", "waiting_for_app", "paired", "in_progress"]}},
         sort=[("created_at", -1)])
-    if existing and existing.get("state") in ("token_generated", "waiting_for_app"):
+    if existing and (existing.get("state") in ("token_generated", "waiting_for_app", "paired", "in_progress") or body.get("force_new")):
         raw_token = secrets.token_urlsafe(16)
         now = _now()
         await db.diagnosis_sessions.update_one(
@@ -139,6 +139,9 @@ async def create_session(body: dict, request: Request, user=Depends(get_current_
                 "token_expires_at": now + TOKEN_TTL_SECONDS,
                 "token_uses_remaining": TOKEN_MAX_USES,
                 "result_uses_remaining": RESULT_MAX_USES,
+                "paired_device": None,
+                "paired_at": None,
+                "device_info": None,
                 "error": None,
                 "updated_at": now,
             }}
@@ -151,9 +154,6 @@ async def create_session(body: dict, request: Request, user=Depends(get_current_
             "expires_in_seconds": TOKEN_TTL_SECONDS,
             "instructions": "Open the SafeResale Diagnosis app and enter this token to connect your device.",
         }
-    if existing and _now() <= float(existing.get("token_expires_at", 0)):
-        return {"session": _clean(existing), "token": None,
-                "message": f"An active session in state {existing.get('state')} exists."}
 
     raw_token = secrets.token_urlsafe(16)
     now = _now()
@@ -222,8 +222,12 @@ async def pair(body: dict, request: Request):
                    detail={"device": device_info}, ip=request.client.host if request.client else None,
                    request_id=request.headers.get("X-Request-ID"))
     fresh = await _load_session(db, str(session["_id"]))
+    listing = await db.listings.find_one({"_id": session["listing_id"]})
     return {"paired": True, "session": _clean(fresh),
-            "listing_id": str(session["listing_id"]), "category": session.get("category")}
+            "listing_id": str(session["listing_id"]), "category": session.get("category"),
+            "declared_brand": listing.get("brand") if listing else None,
+            "declared_model": listing.get("model") if listing else None,
+            "title": listing.get("title") if listing else None}
 
 
 @router.post("/sessions/{session_id}/results")
@@ -238,15 +242,22 @@ async def submit_results(session_id: str, body: dict, request: Request):
     tests = body.get("tests")
     if not isinstance(tests, list):
         raise HTTPException(status_code=400, detail={"code": "bad_tests", "message": "tests must be a list"})
-    device = body.get("device") if isinstance(body.get("device"), dict) else session.get("device_info")
+    device = body.get("device") if isinstance(body.get("device"), dict) else (session.get("device_info") or {})
     category = body.get("category") or session.get("category") or "mobile"
+    if (category == "laptop" or (isinstance(device, dict) and device.get("device_type") == "laptop")) and isinstance(device, dict):
+        device.setdefault("device_type", "laptop")
+        listing = await db.listings.find_one({"_id": session["listing_id"]})
+        if listing:
+            if not device.get("brand") or device.get("brand").lower() in ("pc", "laptop", "pc laptop", "unknown"):
+                if listing.get("brand"):
+                    device["brand"] = listing.get("brand")
+            if not device.get("model") or "mozilla/" in str(device.get("model")).lower():
+                if listing.get("model"):
+                    device["model"] = listing.get("model")
     now = _now()
 
     try:
-        import sys
-        from pathlib import Path
-        sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "ml" / "device_diagnostics"))
-        from services.diagnostics import compute_diagnostics
+        from app.services.diagnostics import compute_diagnostics
         scored = compute_diagnostics({"device": device or {}, "category": category, "tests": tests,
                                      "skipped": bool(body.get("skipped", False))})
         score = int(scored.get("score", 0))
@@ -303,6 +314,12 @@ async def submit_results(session_id: str, body: dict, request: Request):
                    target_id=session["_id"], detail={"score": score, "tests": len(norm_tests),
                    "had_error": had_error}, ip=request.client.host if request.client else None,
                    request_id=request.headers.get("X-Request-ID"))
+    try:
+        from app.api.verification import score_listing
+        await score_listing(str(session["listing_id"]))
+    except Exception as e:
+        import logging
+        logging.getLogger("diagnosis").warning(f"Failed to auto score listing: {e}")
     fresh = await _load_session(db, str(session["_id"]))
     return {"received": True, "session": _clean(fresh), "diagnostic_id": str(res.inserted_id),
             "diagnostic_score": score, "had_error": had_error}
@@ -338,9 +355,9 @@ async def regenerate_token(session_id: str, request: Request, user=Depends(get_c
     if str(session.get("seller_id")) != user["sub"] and user.get("role") not in ("admin", "inspector"):
         raise HTTPException(status_code=403, detail={"code": "forbidden", "message": "Not your session"})
     cur = session.get("state", "token_generated")
-    if cur not in ("token_generated", "expired", "failed"):
+    if cur in ("results_received", "verification_completed"):
         raise HTTPException(status_code=409, detail={"code": "bad_state",
-                            "message": f"Cannot regenerate token from state {cur}"})
+                            "message": f"Cannot regenerate token from completed state {cur}"})
     raw_token = secrets.token_urlsafe(16)
     now = _now()
     await db.diagnosis_sessions.update_one(
@@ -351,6 +368,9 @@ async def regenerate_token(session_id: str, request: Request, user=Depends(get_c
             "token_expires_at": now + TOKEN_TTL_SECONDS,
             "token_uses_remaining": TOKEN_MAX_USES,
             "result_uses_remaining": RESULT_MAX_USES,
+            "paired_device": None,
+            "paired_at": None,
+            "device_info": None,
             "error": None,
             "updated_at": now,
         }})
@@ -373,10 +393,14 @@ async def get_session_by_token(token: str, request: Request):
         raise HTTPException(status_code=404, detail={"code": "invalid_token", "message": "Invalid pairing token"})
     if _now() > float(session.get("token_expires_at", 0)):
         raise HTTPException(status_code=410, detail={"code": "expired_token", "message": "Pairing token expired"})
+    listing = await db.listings.find_one({"_id": session["listing_id"]})
     return {
         "session": _clean(session),
         "listing_id": str(session["listing_id"]),
-        "category": session.get("category", "laptop")
+        "category": session.get("category", "laptop"),
+        "declared_brand": listing.get("brand") if listing else None,
+        "declared_model": listing.get("model") if listing else None,
+        "title": listing.get("title") if listing else None
     }
 
 

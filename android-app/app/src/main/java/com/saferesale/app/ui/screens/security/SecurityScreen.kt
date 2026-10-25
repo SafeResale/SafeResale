@@ -36,12 +36,12 @@ fun SecurityScreen(navController: NavController, vm: SecurityViewModel = hiltVie
         }
         GlassCard(Modifier.fillMaxWidth()) {
             SectionHeader("Device Security")
-            InfoRow("Device Secure",         if (info.isDeviceSecure) "Yes ✓" else "No ✗")
-            InfoRow("Encrypted",             if (info.isEncrypted) "Yes ✓" else "No ✗")
+            InfoRow("Device Secure",         if (info.isDeviceSecure) "Yes" else "No")
+            InfoRow("Encrypted",             if (info.isEncrypted) "Yes" else "No")
             InfoRow("Verified Boot",         info.verifiedBootState)
-            InfoRow("Root Detected",         if (info.isRooted) "Yes ⚠" else "No")
-            InfoRow("ADB Enabled",           if (info.isAdbEnabled) "Yes ⚠" else "No")
-            InfoRow("Dev Settings",          if (info.developmentSettingsEnabled) "Enabled ⚠" else "Disabled")
+            InfoRow("Root Detected",         if (info.isRooted) "Yes (High Risk)" else "No")
+            InfoRow("ADB Enabled",           if (info.isAdbEnabled) "Yes" else "No")
+            InfoRow("Dev Settings",          if (info.developmentSettingsEnabled) "Enabled" else "Disabled")
         }
         GlassCard(Modifier.fillMaxWidth()) {
             SectionHeader("Device ID")

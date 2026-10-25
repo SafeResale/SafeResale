@@ -1,6 +1,7 @@
 package com.saferesale.app.data.marketplace
 
 import com.saferesale.app.data.ApiClient
+import com.saferesale.app.data.ChatSendReq
 import com.saferesale.app.data.InspectionReq
 import com.saferesale.app.domain.model.ChatListingBrief
 import com.saferesale.app.domain.model.ChatMessage
@@ -39,7 +40,7 @@ object MarketplaceRepository {
         ApiClient.service.listing(id, bearer(token)).listing
 
     suspend fun updateListing(token: String?, id: String, body: Map<String, Any?>): MarketListing =
-        ApiClient.service.patchListing(id, body, bearer(token)).listing
+        ApiClient.service.patchListing(id, body.mapValues { it.value?.toString() ?: "" }, bearer(token)).listing
 
     suspend fun deleteListing(token: String?, id: String): Unit {
         ApiClient.service.deleteListing(id, bearer(token))
@@ -199,10 +200,7 @@ object MarketplaceRepository {
         offerPrice: Double? = null,
         recipientId: String? = null
     ): Map<String, Any> {
-        val body = mutableMapOf<String, Any?>("message" to message)
-        if (offerPrice != null) body["offer_price"] = offerPrice
-        if (recipientId != null) body["recipient_id"] = recipientId
-        return ApiClient.service.chatSend(listingId, body, bearer(token))
+        return ApiClient.service.chatSend(listingId, ChatSendReq(message, offerPrice, recipientId), bearer(token))
     }
 
     suspend fun blockUser(token: String?, userId: String): Map<String, Any> =

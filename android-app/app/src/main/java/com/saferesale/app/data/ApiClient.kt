@@ -61,6 +61,45 @@ data class KycReq(
     val address: String? = null,
 )
 
+data class CreateDiagnosisSessionReq(
+    val listing_id: String,
+    val category: String? = null,
+    val force_new: Boolean = true,
+)
+
+data class PairDiagnosisReq(
+    val token: String,
+    val device: Map<String, Any?>? = null,
+    val device_id: String? = null,
+    val device_fingerprint: String? = null
+)
+
+data class ProgressDiagnosisReq(
+    val token: String
+)
+
+data class CreateEscrowReq(val listing_id: String, val offer_price: Double? = null)
+data class VerifyPaymentReq(val razorpay_payment_id: String, val razorpay_order_id: String, val razorpay_signature: String)
+data class DisputeReq(val reason: String, val details: String? = null)
+data class VerifyOtpReq(val otp: String)
+data class FcmTokenReq(val fcm_token: String, val device_info: String? = null)
+
+
+data class ChatSendReq(
+    val message: String,
+    val offer_price: Double? = null,
+    val recipient_id: String? = null
+)
+
+data class SubmitDiagnosisResultsReq(
+    val token: String,
+    val category: String? = null,
+    val device: Map<String, Any?>? = null,
+    val tests: List<Map<String, Any?>>? = null,
+    val skipped: Boolean = false
+)
+
+@JvmSuppressWildcards
 interface ApiService {
     @POST("auth/login") suspend fun login(@Body b: LoginReq): LoginRes
     @POST("auth/register") suspend fun register(@Body b: Map<String, String>): Map<String, Any>
@@ -76,10 +115,10 @@ interface ApiService {
     @POST("listings/{id}/run-vision") suspend fun runVision(@Path("id") id: String, @Header("Authorization") auth: String): Map<String, Any>
     @POST("listings/{id}/compute-risk") suspend fun computeRisk(@Path("id") id: String, @Header("Authorization") auth: String): Map<String, Any>
     @POST("listings/{id}/run-diagnostics") suspend fun runDiagnostics(@Path("id") id: String, @Body body: DiagReportReq, @Header("Authorization") auth: String): Map<String, Any>
-    @POST("diagnosis/sessions") suspend fun createDiagnosisSession(@Body b: Map<String, @JvmSuppressWildcards Any?>, @Header("Authorization") auth: String): Map<String, Any>
-    @POST("diagnosis/pair") suspend fun pairDiagnosis(@Body b: Map<String, @JvmSuppressWildcards Any?>): Map<String, Any>
-    @POST("diagnosis/sessions/{id}/progress") suspend fun reportDiagnosisProgress(@Path("id") id: String, @Body b: Map<String, @JvmSuppressWildcards Any?>): Map<String, Any>
-    @POST("diagnosis/sessions/{id}/results") suspend fun submitDiagnosisResults(@Path("id") id: String, @Body b: Map<String, @JvmSuppressWildcards Any?>): Map<String, Any>
+    @POST("diagnosis/sessions") suspend fun createDiagnosisSession(@Body b: CreateDiagnosisSessionReq, @Header("Authorization") auth: String): Map<String, Any>
+    @POST("diagnosis/pair") suspend fun pairDiagnosis(@Body b: PairDiagnosisReq): Map<String, Any>
+    @POST("diagnosis/sessions/{id}/progress") suspend fun reportDiagnosisProgress(@Path("id") id: String, @Body b: ProgressDiagnosisReq): Map<String, Any>
+    @POST("diagnosis/sessions/{id}/results") suspend fun submitDiagnosisResults(@Path("id") id: String, @Body b: SubmitDiagnosisResultsReq): Map<String, Any>
     @GET("diagnosis/sessions/{id}") suspend fun diagnosisSession(@Path("id") id: String, @Query("token") token: String?, @Header("Authorization") auth: String): Map<String, Any>
     @POST("diagnosis/sessions/{id}/regenerate-token") suspend fun regenerateDiagnosisToken(@Path("id") id: String, @Header("Authorization") auth: String): Map<String, Any>
     @POST("diagnosis/sessions/{id}/verify") suspend fun verifyDiagnosisSession(@Path("id") id: String, @Header("Authorization") auth: String): Map<String, Any>
@@ -91,7 +130,7 @@ interface ApiService {
     @GET("listings/my") suspend fun myListings(@Header("Authorization") auth: String): ListingsResponse
     @GET("listings/categories") suspend fun categories(): List<MarketCategory>
     @GET("listings/{id}") suspend fun listing(@Path("id") id: String, @Header("Authorization") auth: String): ListingResponse
-    @PATCH("listings/{id}") suspend fun patchListing(@Path("id") id: String, @Body b: Map<String, @JvmSuppressWildcards Any?>, @Header("Authorization") auth: String): ListingResponse
+    @PATCH("listings/{id}") suspend fun patchListing(@Path("id") id: String, @Body b: Map<String, String>, @Header("Authorization") auth: String): ListingResponse
     @DELETE("listings/{id}") suspend fun deleteListing(@Path("id") id: String, @Header("Authorization") auth: String): Map<String, Any>
     @POST("listings/{id}/report") suspend fun reportListing(@Path("id") id: String, @Body b: ReportRequest, @Header("Authorization") auth: String): Map<String, Any>
     @POST("contact") suspend fun contact(@Body b: ContactRequest): Map<String, Any>
@@ -107,7 +146,7 @@ interface ApiService {
     @GET("health") suspend fun health(): Map<String, Any>
 
     // ── Chat (polling) ──
-    @POST("chat/listings/{id}/send") suspend fun chatSend(@Path("id") id: String, @Body b: Map<String, @JvmSuppressWildcards Any?>, @Header("Authorization") auth: String): Map<String, Any>
+    @POST("chat/listings/{id}/send") suspend fun chatSend(@Path("id") id: String, @Body b: ChatSendReq, @Header("Authorization") auth: String): Map<String, Any>
     @GET("chat") suspend fun chatThreads(@Header("Authorization") auth: String): Map<String, Any>
     @GET("chat/listings/{id}/messages") suspend fun chatMessages(@Path("id") id: String, @Query("page") page: Int, @Query("page_size") pageSize: Int, @Query("with") withUser: String?, @Header("Authorization") auth: String): Map<String, Any>
     @POST("chat/block/{userId}") suspend fun chatBlock(@Path("userId") userId: String, @Header("Authorization") auth: String): Map<String, Any>
@@ -116,6 +155,19 @@ interface ApiService {
     @POST("chat/unblock-user/{userId}") suspend fun chatUnblockUser(@Path("userId") userId: String, @Header("Authorization") auth: String): Map<String, Any>
     @DELETE("chat/block/{userId}") suspend fun chatUnblockDelete(@Path("userId") userId: String, @Header("Authorization") auth: String): Map<String, Any>
     @GET("chat/blocked") suspend fun chatBlocked(@Header("Authorization") auth: String): Map<String, Any>
+
+    // ── Escrow (SafeResale Protection + Razorpay) ──
+    @POST("escrow/orders/create") suspend fun createEscrowOrder(@Body b: CreateEscrowReq, @Header("Authorization") auth: String): Map<String, Any>
+    @POST("escrow/orders/{id}/verify-payment") suspend fun verifyEscrowPayment(@Path("id") id: String, @Body b: VerifyPaymentReq, @Header("Authorization") auth: String): Map<String, Any>
+    @POST("escrow/orders/{id}/confirm-received") suspend fun confirmEscrowReceived(@Path("id") id: String, @Header("Authorization") auth: String): Map<String, Any>
+    @POST("escrow/orders/{id}/dispute") suspend fun disputeEscrow(@Path("id") id: String, @Body b: DisputeReq, @Header("Authorization") auth: String): Map<String, Any>
+    @GET("escrow/orders/by-listing/{listingId}") suspend fun getListingEscrow(@Path("listingId") listingId: String, @Header("Authorization") auth: String): Map<String, Any>
+    @GET("escrow/orders/my-orders") suspend fun getMyOrders(@Header("Authorization") auth: String): Map<String, Any>
+    @POST("escrow/orders/{id}/generate-otp") suspend fun generateHandoverOtp(@Path("id") id: String, @Header("Authorization") auth: String): Map<String, Any>
+    @POST("escrow/orders/{id}/verify-otp") suspend fun verifyHandoverOtp(@Path("id") id: String, @Body b: VerifyOtpReq, @Header("Authorization") auth: String): Map<String, Any>
+    @POST("auth/fcm-token") suspend fun registerFcmToken(@Body b: FcmTokenReq, @Header("Authorization") auth: String): Map<String, Any>
+
+
 }
 
 object ApiClient {

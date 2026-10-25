@@ -350,3 +350,26 @@ async def firebase_login(body: FirebaseIn, request: Request):
     await db.refresh_tokens.insert_one({"user_id": user["_id"], "token_hash": h, "created_at": now})
     await audit_log(action="auth.firebase_login", target_type="user", target_id=user["_id"], actor_id=user["_id"], actor_role=user.get("role"), ip=request.client.host if request.client else None, request_id=request.headers.get("X-Request-ID"))
     return {"access_token": access, "refresh_token": raw_refresh, "user": {"id": str(user["_id"]), "email": user["email"], "name": user["name"], "role": user.get("role", "seller")}}
+
+
+class FcmTokenIn(BaseModel):
+    fcm_token: str
+    device_info: str | None = None
+
+
+@router.post("/fcm-token")
+async def register_device_fcm(body: FcmTokenIn, user=Depends(get_current_user)):
+    from app.core.fcm import register_fcm_token
+    await register_fcm_token(user["sub"], body.fcm_token, body.device_info)
+    return {"status": "ok"}
+
+
+@router.get("/notifications")
+async def get_my_notifications(page: int = 1, page_size: int = 20, user=Depends(get_current_user)):
+    db = get_db()
+    uid = ObjectId(user["sub"])
+    docs = await db.notifications.find({"user_id": uid}).sort("created_at", -1).skip((page - 1) * page_size).limit(page_size).to_list(page_size)
+    for d in docs:
+        d["_id"] = str(d["_id"])
+        d["user_id"] = str(d["user_id"])
+    return {"notifications": docs}

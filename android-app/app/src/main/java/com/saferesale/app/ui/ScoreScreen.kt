@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -116,8 +117,8 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
 
     LaunchedEffect(listingId) { run() }
 
-    fun strMap(m: Any?): Map<String, Any> = @Suppress("UNCHECKED_CAST") ((m as? Map<*, *>)?.entries
-        ?.associate { (it.key as? String ?: "?") to (it.value as Any) } ?: emptyMap())
+    fun strMap(m: Any?): Map<String, Any?> = ((m as? Map<*, *>)?.entries
+        ?.associate { (it.key?.toString() ?: "?") to it.value } ?: emptyMap())
 
     val listingState = rememberApi(listingId) { MarketplaceRepository.listing(token, listingId.orEmpty()) }
     val submissionUrl = (listingState as? ApiState.Success)?.data?.submission_url
@@ -216,7 +217,11 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
                     if (!discrepancies.isNullOrEmpty()) {
                         Spacer(Modifier.height(6.dp))
                         discrepancies.forEach { disc ->
-                            Text("⚠️ $disc", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(disc.toString(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                            }
                         }
                     }
                     if (!unverified.isNullOrEmpty()) {
@@ -287,7 +292,13 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
 
                     if (hardStops.isNotEmpty()) {
                         Spacer(Modifier.height(8.dp))
-                        hardStops.forEach { Text("⛔ $it", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                        hardStops.forEach {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Block, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(it.toString(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
                     }
 
                     // Prominent Device Hardware Mismatch Warning Banner

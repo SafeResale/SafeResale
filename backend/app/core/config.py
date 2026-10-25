@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     public_base_url: str = "http://localhost:8000"
     log_level: str = "info"
     mobileapi_key: str = "569d50153457a9f98575e86ce73b6ce36f516bf0"
+    razorpay_key_id: str = "rzp_test_RwZBAETIsyU1Cq"
+    razorpay_key_secret: str = "A2ymjiygSrt3IXhlwISzAPTp"
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 

@@ -33,6 +33,29 @@ def physical_risk(detections: list[dict], condition: dict | None) -> Dict[str, A
     basis = [d.get("class","") for d in detections[:3]]
     return {"score": score, "confidence": 0.8, "basis": basis}
 
+def _is_hardware_defect(t: dict) -> bool:
+    if t.get("passed"):
+        return False
+    if t.get("status") in ("unsupported", "unavailable", "permission_required"):
+        return False
+    tid = t.get("id")
+    val = str(t.get("value") or "").lower()
+    meta = t.get("meta") or {}
+    # Radios that are turned off in settings or cellular data active instead of wifi
+    # are user settings / connectivity choices, not defective hardware
+    if tid in ("bluetooth", "gps") and any(w in val for w in ("disabled", "off", "hardware present")):
+        return False
+    if tid == "wifi" and any(w in val for w in ("disconnected", "cellular", "hardware present")):
+        return False
+    if tid == "touch":
+        pct = meta.get("covered_pct")
+        if pct is not None and pct >= 70:
+            return False
+    if tid == "sys_functional" and val.startswith("2/3"):
+        return False
+    return True
+
+
 def diagnostic_risk(diagnostics: dict | None) -> Dict[str, Any]:
     if not diagnostics or diagnostics.get("skipped"):
         return {"score": 30, "confidence": 0.5, "basis": ["skipped"], "missing_penalty": 10}
@@ -43,11 +66,11 @@ def diagnostic_risk(diagnostics: dict | None) -> Dict[str, Any]:
     testable = [t for t in tests if t.get("status", "passed" if t.get("passed") else "failed") not in ("unsupported", "unavailable")]
     if not testable:
         return {"score": 10, "confidence": 0.4, "basis": ["unsupported_only"], "missing_penalty": diagnostics.get("missing_penalty", 0)}
-    failed = [t for t in testable if not t.get("passed")]
+    failed = [t for t in testable if _is_hardware_defect(t)]
     score = min(100, len(failed) * 22)
     # battery health special
     for t in testable:
-        if t.get("id") in ("battery_health", "battery_level") and not t.get("passed"):
+        if t.get("id") in ("battery_health", "battery_level") and _is_hardware_defect(t):
             score = min(100, score + 10)
     return {"score": score, "confidence": 0.7 if len(testable) >= 6 else 0.5, "basis": [t["id"] for t in failed[:3]], "missing_penalty": diagnostics.get("missing_penalty", 0)}
 

@@ -46,6 +46,7 @@
 
     <!-- Vibration -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
     <!-- Flash -->
     <uses-permission android:name="android.permission.FLASHLIGHT" />
@@ -88,6 +89,15 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="systemMonitor" />
+        </service>
+
+        <!-- Firebase Cloud Messaging Push Service -->
+        <service
+            android:name=".service.SafeResaleMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
         </service>
 
         <!-- FileProvider for export -->

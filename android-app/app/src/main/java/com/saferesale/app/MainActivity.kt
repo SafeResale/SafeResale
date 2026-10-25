@@ -1,5 +1,15 @@
 package com.saferesale.app
 
+import com.saferesale.app.R
+import com.razorpay.PaymentResultWithDataListener
+import com.razorpay.PaymentData
+import com.saferesale.app.data.RazorpayHelper
+import android.os.Build
+import com.google.firebase.messaging.FirebaseMessaging
+import com.saferesale.app.data.SafeResaleNotificationManager
+import com.saferesale.app.data.marketplace.MarketplaceRepository
+
+
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -28,6 +38,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.navigation.NavType
@@ -47,6 +58,8 @@ import com.saferesale.app.ui.InspectionRequestScreen
 import com.saferesale.app.ui.NewCheckScreen
 import com.saferesale.app.ui.screens.diagnose.DiagnoseFlowScreen
 import com.saferesale.app.ui.screens.diagnose.DiagnosisPairScreen
+import com.saferesale.app.ui.screens.diagnose.FullScreenTouchTest
+import com.saferesale.app.ui.screens.diagnose.FullScreenDisplayTest
 import com.saferesale.app.ui.ScoreScreen
 import com.saferesale.app.ui.market.ChatThreadScreen
 import com.saferesale.app.ui.market.ContactScreen
@@ -69,19 +82,59 @@ val DIAGNOSTIC_CATEGORIES = setOf(
 
 
 @AndroidEntryPoint
-class MainActivity : ComponentActivity() {
+class MainActivity : ComponentActivity(), PaymentResultWithDataListener {
+    override fun onPaymentSuccess(razorpayPaymentId: String?, paymentData: PaymentData?) {
+        val pid = razorpayPaymentId ?: paymentData?.paymentId ?: ""
+        val oid = paymentData?.orderId ?: ""
+        val sig = paymentData?.signature ?: ""
+        RazorpayHelper.onPaymentSuccessCallback?.invoke(pid, oid, sig)
+    }
+
+    override fun onPaymentError(code: Int, response: String?, paymentData: PaymentData?) {
+        RazorpayHelper.onPaymentErrorCallback?.invoke(code, response ?: "Payment cancelled or failed")
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
         ApiClient.init(applicationContext)
+        SafeResaleNotificationManager.createNotificationChannel(applicationContext)
         setContent {
             var darkTheme by remember { mutableStateOf(false) }
             CoreVTheme(darkTheme = darkTheme) {
                 val nav = rememberNavController()
                 val context = LocalContext.current
                 var token by remember { mutableStateOf(TokenStore.access(context)) }
+                val notifPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestPermission(),
+                    onResult = { }
+                )
+
+                // Request notification permission and register FCM token
+                LaunchedEffect(token) {
+                    val currentToken = token
+                    if (currentToken != null) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        }
+                        runCatching {
+                            FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
+                                if (task.isSuccessful) {
+                                    val fcm = task.result
+                                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                                        runCatching {
+                                            MarketplaceRepository.registerFcmToken(currentToken, fcm)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
 
                 // Observe forced logout (refresh token invalid)
                 LaunchedEffect(Unit) {
@@ -132,6 +185,15 @@ class MainActivity : ComponentActivity() {
                             initialCategory = null,
                             onOpenThread = { id -> nav.navigate("chat/$id") },
                             onDiagnoseDevice = { nav.navigate("diagnose_pair") },
+                            onResumeCheck = { id, cat, step ->
+                                val effectiveCat = cat.ifBlank { "mobile" }
+                                val route = when (step) {
+                                    "capture" -> "capture/$id/$effectiveCat"
+                                    "diagnose" -> "diagnose/$id/$effectiveCat"
+                                    else -> "score/$id/$effectiveCat"
+                                }
+                                nav.navigate(route)
+                            },
                         )
                     }
                     // ── Seller KYC — shown once before the first listing ──
@@ -167,6 +229,16 @@ class MainActivity : ComponentActivity() {
                             onReport = { id -> nav.navigate("report/$id") },
                             onContact = { id -> nav.navigate("chat/$id") },
                             onBookInspection = { id -> nav.navigate("inspection/$id") },
+                            onResumeCheck = { id, cat, step ->
+                                val effectiveCat = cat.ifBlank { "mobile" }
+                                val route = when (step) {
+                                    "capture" -> "capture/$id/$effectiveCat"
+                                    "diagnose" -> "diagnose/$id/$effectiveCat"
+                                    else -> "score/$id/$effectiveCat"
+                                }
+                                nav.navigate(route)
+                            },
+                            onDeleted = { nav.popBackStack() },
                         )
                     }
                     composable(
@@ -333,6 +405,12 @@ fun BenchScaffold(
     val inFlow = flowListingId != null && onFlowScore != null
 
     var touchCovered by remember { mutableStateOf(setOf<Int>()) }
+    var touchCoveragePct by remember { mutableIntStateOf(100) }
+    var touchPassed by remember { mutableStateOf(false) }
+    var showTouchTest by remember { mutableStateOf(false) }
+    var showDisplayTest by remember { mutableStateOf(false) }
+    var displayDefects by remember { mutableStateOf(false) }
+    var displayTested by remember { mutableStateOf(false) }
     var syncing by remember { mutableStateOf(false) }
     var syncMsg by remember { mutableStateOf("") }
 
@@ -357,7 +435,7 @@ fun BenchScaffold(
             try {
                 // Same CoreV repositories the bench screens display, mapped to
                 // the scoring contract (CoreVScoreReport) — no custom probes.
-                val report = CoreVScoreReport.build(ctx, flowCategory ?: "mobile", touchCovered.size)
+                val report = CoreVScoreReport.build(ctx = ctx, category = flowCategory ?: "mobile", touchCovered = if (touchPassed) 9 else (touchCoveragePct * 9 / 100).coerceAtMost(8), touchCoveragePct = touchCoveragePct, displayDefects = displayDefects)
                 val passed = report.tests.count { it.status == "passed" }
                 syncMsg = "Syncing ${report.tests.size} CoreV results ($passed passed)…"
                 val body = DiagReportReq(
@@ -381,6 +459,31 @@ fun BenchScaffold(
                 syncing = false
             }
         }
+    }
+
+    if (showTouchTest) {
+        FullScreenTouchTest(
+            onComplete = { pct, passed ->
+                touchCoveragePct = pct
+                touchPassed = passed
+                if (passed) touchCovered = (0..8).toSet()
+                showTouchTest = false
+            },
+            onCancel = { showTouchTest = false }
+        )
+        return
+    }
+
+    if (showDisplayTest) {
+        FullScreenDisplayTest(
+            onComplete = { defects ->
+                displayDefects = defects
+                displayTested = true
+                showDisplayTest = false
+            },
+            onCancel = { showDisplayTest = false }
+        )
+        return
     }
 
     ModalNavigationDrawer(
@@ -430,29 +533,56 @@ fun BenchScaffold(
                 if (inFlow) {
                     Surface(shadowElevation = 8.dp) {
                         Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                            // Contract touch check (CoreV has no tap-grid): tap all 9.
-                            Text("Touch check — tap all 9 cells (${touchCovered.size}/9)",
+                            Text("Interactive Screen & Hardware Checks",
                                 style = MaterialTheme.typography.labelLarge)
-                            Row(Modifier.fillMaxWidth().padding(top = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                for (i in 0..8) {
-                                    val done = i in touchCovered
-                                    Card(
-                                        onClick = { touchCovered = touchCovered + i },
-                                        modifier = Modifier.weight(1f).height(40.dp),
-                                        colors = CardDefaults.cardColors(
-                                            containerColor = if (done) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.surfaceVariant)
-                                    ) {
-                                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                            Text(if (done) "✓" else "${i + 1}",
-                                                style = MaterialTheme.typography.labelMedium)
+                            Spacer(Modifier.height(8.dp))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = { showTouchTest = true },
+                                    modifier = Modifier.weight(1f),
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (touchPassed) {
+                                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(14.dp), tint = Color(0xFF16A34A))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Touch: 100%", fontSize = 12.sp, maxLines = 1)
+                                        } else if (touchCovered.isNotEmpty()) {
+                                            Text("Touch: $touchCoveragePct%", fontSize = 12.sp, maxLines = 1)
+                                        } else {
+                                            Icon(Icons.Default.TouchApp, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Touch Grid", fontSize = 12.sp, maxLines = 1)
+                                        }
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = { showDisplayTest = true },
+                                    modifier = Modifier.weight(1f),
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (displayTested) {
+                                            if (displayDefects) {
+                                                Icon(Icons.Default.Warning, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.error)
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Defect", fontSize = 12.sp, maxLines = 1)
+                                            } else {
+                                                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(14.dp), tint = Color(0xFF16A34A))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Screen OK", fontSize = 12.sp, maxLines = 1)
+                                            }
+                                        } else {
+                                            Icon(Icons.Default.Palette, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Display RGBW", fontSize = 12.sp, maxLines = 1)
                                         }
                                     }
                                 }
                             }
                             Button(onClick = { syncCoreVResults() }, enabled = !syncing,
-                                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp)) {
                                 Text(if (syncing) "Syncing CoreV results…" else "Sync CoreV results → Score")
                             }
                             if (syncMsg.isNotEmpty()) Text(syncMsg,

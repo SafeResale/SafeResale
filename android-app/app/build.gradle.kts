@@ -165,9 +165,13 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.4.1")
     implementation("androidx.camera:camera-view:1.4.1")
 
+    // Razorpay Standard Checkout SDK
+    implementation("com.razorpay:checkout:1.6.40")
+
     // Firebase Auth (Google + phone OTP; client sends only the ID token to the backend)
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.auth)
+    implementation("com.google.firebase:firebase-messaging")
     implementation(libs.play.services.auth)
     implementation(libs.play.services.location)
 

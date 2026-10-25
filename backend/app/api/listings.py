@@ -10,6 +10,17 @@ from app.core.catalog import fields_for, SCHEMAS, LEGACY_SLUGS
 
 router = APIRouter(prefix="/listings", tags=["listings"])
 
+def _clean_doc(doc):
+    if isinstance(doc, dict):
+        return {k: _clean_doc(v) for k, v in doc.items()}
+    elif isinstance(doc, list):
+        return [_clean_doc(v) for v in doc]
+    elif isinstance(doc, ObjectId):
+        return str(doc)
+    return doc
+
+
+
 def _trust_score(doc) -> float | None:
     """The number the trust badge classifies (backend = source of truth).
 
@@ -80,8 +91,8 @@ class DraftIn(BaseModel):
     address: str | None = None
 
     def validate(self):
-        if self.price <= 0 or self.price > 10_000_000:
-            raise ValueError("Price must be >0 and ≤10M")
+        if self.price <= 0 or self.price > 499_999:
+            raise ValueError("Price must be >0 and ≤ ₹4,99,999")
         if (self.latitude is not None and not (-90 <= self.latitude <= 90)) or \
            (self.longitude is not None and not (-180 <= self.longitude <= 180)):
             raise ValueError("latitude/longitude out of range")
@@ -155,7 +166,7 @@ async def create_draft(request: Request, body: DraftIn, user=Depends(get_current
     doc["_id"] = str(res.inserted_id)
     doc["seller_id"] = str(doc["seller_id"])
     doc["trust"] = _trust_rating(doc)
-    return {"listing": doc}
+    return {"listing": _clean_doc(doc)}
 
 @router.get("/categories")
 async def categories():
@@ -170,7 +181,7 @@ async def my_listings(user=Depends(get_current_user)):
         it["_id"] = str(it["_id"])
         it["seller_id"] = str(it["seller_id"])
         it["trust"] = _trust_rating(it)
-    return {"items": items, "total": len(items), "page": 1, "page_size": 100}
+    return {"items": [_clean_doc(it) for it in items], "total": len(items), "page": 1, "page_size": 100}
 
 @router.get("/{listing_id}")
 async def get_listing(listing_id: str, user=Depends(get_current_user)):
@@ -217,7 +228,7 @@ async def get_listing(listing_id: str, user=Depends(get_current_user)):
         )
     except Exception:
         doc["assessment"] = None
-    return {"listing": doc}
+    return {"listing": _clean_doc(doc)}
 
 @router.get("")
 async def list_listings(category: str | None = None, page: int = 1, page_size: int = 20, user=Depends(get_current_user)):
@@ -237,7 +248,7 @@ async def list_listings(category: str | None = None, page: int = 1, page_size: i
     for it in items:
         it["_id"] = str(it["_id"])
         it["seller_id"] = str(it["seller_id"])
-    return {"items": items, "total": total, "page": page, "page_size": page_size}
+    return {"items": [_clean_doc(it) for it in items], "total": total, "page": page, "page_size": page_size}
 
 @router.patch("/{listing_id}")
 async def update_listing(listing_id: str, body: dict, request: Request, user=Depends(get_current_user)):
@@ -254,7 +265,7 @@ async def update_listing(listing_id: str, body: dict, request: Request, user=Dep
     doc["_id"] = str(doc["_id"])
     doc["seller_id"] = str(doc["seller_id"])
     doc["trust"] = _trust_rating(doc)
-    return {"listing": doc}
+    return {"listing": _clean_doc(doc)}
 
 @router.post("/{listing_id}/submit")
 async def submit(listing_id: str, request: Request, user=Depends(get_current_user)):

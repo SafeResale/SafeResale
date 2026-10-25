@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useEffect, useState, useCallback, ReactNode } from 'react';
+import React, { createContext, useContext, useEffect, useState, useCallback, useMemo, ReactNode } from 'react';
+import { getLaptopHardwareInfo, LaptopHardwareInfo, requestDeviceHardwarePermissions } from '@/lib/deviceTelemetry';
 
 export function getApiBase(): string {
   if (typeof window === 'undefined') return 'http://localhost:8000';
@@ -15,9 +16,17 @@ interface PairingContextType {
   token: string | null;
   sessionId: string | null;
   listingId: string | null;
+  declaredBrand: string | null;
+  declaredModel: string | null;
+  listingTitle: string | null;
+  hardwareInfo: LaptopHardwareInfo;
   isPaired: boolean;
   isPairing: boolean;
   pairingError: string | null;
+  setDeclaredBrand: (brand: string) => void;
+  setDeclaredModel: (model: string) => void;
+  connectWithToken: (token: string) => Promise<boolean>;
+  detectHardwareWithPermission: () => Promise<{ brand: string | null; labels: string[] }>;
   reportProgress: () => Promise<void>;
   submitResults: (tests: any[]) => Promise<{ score: number; received: boolean }>;
 }
@@ -46,9 +55,38 @@ export function PairingProvider({ children }: { children: ReactNode }) {
     return localStorage.getItem('saferesale_listing_id') || null;
   });
 
+  const [declaredBrand, setDeclaredBrandState] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return localStorage.getItem('saferesale_declared_brand') || null;
+  });
+
+  const [declaredModel, setDeclaredModelState] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return localStorage.getItem('saferesale_declared_model') || null;
+  });
+
+  const [listingTitle, setListingTitle] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return localStorage.getItem('saferesale_listing_title') || null;
+  });
+
   const [isPaired, setIsPaired] = useState<boolean>(false);
   const [isPairing, setIsPairing] = useState<boolean>(false);
   const [pairingError, setPairingError] = useState<string | null>(null);
+
+  const setDeclaredBrand = useCallback((brand: string) => {
+    setDeclaredBrandState(brand);
+    localStorage.setItem('saferesale_declared_brand', brand);
+  }, []);
+
+  const setDeclaredModel = useCallback((model: string) => {
+    setDeclaredModelState(model);
+    localStorage.setItem('saferesale_declared_model', model);
+  }, []);
+
+  const hardwareInfo = useMemo(() => {
+    return getLaptopHardwareInfo(declaredBrand, declaredModel);
+  }, [declaredBrand, declaredModel]);
 
   // Automatically attempt pairing whenever token is available
   useEffect(() => {
@@ -59,14 +97,7 @@ export function PairingProvider({ children }: { children: ReactNode }) {
       setIsPairing(true);
       setPairingError(null);
       const apiBase = getApiBase();
-
-      const deviceInfo = {
-        model: navigator.userAgent.slice(0, 80),
-        platform: navigator.platform,
-        screen: `${window.screen.width}x${window.screen.height}`,
-        cores: navigator.hardwareConcurrency || 4,
-        device_type: 'laptop',
-      };
+      const currentHw = getLaptopHardwareInfo(declaredBrand, declaredModel);
 
       try {
         const pairRes = await fetch(`${apiBase}/diagnosis/pair`, {
@@ -74,7 +105,7 @@ export function PairingProvider({ children }: { children: ReactNode }) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             token,
-            device: deviceInfo,
+            device: currentHw,
             device_id: 'laptop_web_' + (navigator.hardwareConcurrency || 'x') + '_' + window.screen.width,
           }),
         });
@@ -91,6 +122,18 @@ export function PairingProvider({ children }: { children: ReactNode }) {
           if (lid) {
             setListingId(lid);
             localStorage.setItem('saferesale_listing_id', lid);
+          }
+          if (data.declared_brand) {
+            setDeclaredBrandState(data.declared_brand);
+            localStorage.setItem('saferesale_declared_brand', data.declared_brand);
+          }
+          if (data.declared_model) {
+            setDeclaredModelState(data.declared_model);
+            localStorage.setItem('saferesale_declared_model', data.declared_model);
+          }
+          if (data.title) {
+            setListingTitle(data.title);
+            localStorage.setItem('saferesale_listing_title', data.title);
           }
           setIsPaired(true);
           return;
@@ -111,6 +154,18 @@ export function PairingProvider({ children }: { children: ReactNode }) {
             setListingId(lid);
             localStorage.setItem('saferesale_listing_id', lid);
           }
+          if (data.declared_brand) {
+            setDeclaredBrandState(data.declared_brand);
+            localStorage.setItem('saferesale_declared_brand', data.declared_brand);
+          }
+          if (data.declared_model) {
+            setDeclaredModelState(data.declared_model);
+            localStorage.setItem('saferesale_declared_model', data.declared_model);
+          }
+          if (data.title) {
+            setListingTitle(data.title);
+            localStorage.setItem('saferesale_listing_title', data.title);
+          }
           setIsPaired(true);
         } else {
           const errData = await lookupRes.json().catch(() => null);
@@ -129,7 +184,65 @@ export function PairingProvider({ children }: { children: ReactNode }) {
 
     pairDevice();
     return () => { isMounted = false; };
-  }, [token]);
+  }, [token, declaredBrand, declaredModel]);
+
+  const connectWithToken = useCallback(async (newToken: string) => {
+    const trimmed = newToken.trim();
+    if (!trimmed) return false;
+    setToken(trimmed);
+    localStorage.setItem('saferesale_pairing_token', trimmed);
+    setIsPairing(true);
+    setPairingError(null);
+    const apiBase = getApiBase();
+
+    try {
+      const lookupRes = await fetch(`${apiBase}/diagnosis/session-by-token?token=${encodeURIComponent(trimmed)}`);
+      if (lookupRes.ok) {
+        const data = await lookupRes.json();
+        const sid = data.session?._id;
+        const lid = data.listing_id || data.session?.listing_id;
+        if (sid) {
+          setSessionId(sid);
+          localStorage.setItem('saferesale_session_id', sid);
+        }
+        if (lid) {
+          setListingId(lid);
+          localStorage.setItem('saferesale_listing_id', lid);
+        }
+        if (data.declared_brand) {
+          setDeclaredBrandState(data.declared_brand);
+          localStorage.setItem('saferesale_declared_brand', data.declared_brand);
+        }
+        if (data.declared_model) {
+          setDeclaredModelState(data.declared_model);
+          localStorage.setItem('saferesale_declared_model', data.declared_model);
+        }
+        if (data.title) {
+          setListingTitle(data.title);
+          localStorage.setItem('saferesale_listing_title', data.title);
+        }
+        setIsPaired(true);
+        return true;
+      } else {
+        const err = await lookupRes.json().catch(() => null);
+        setPairingError(err?.detail?.message || 'Invalid or expired pairing token');
+        return false;
+      }
+    } catch (e: any) {
+      setPairingError(e?.message || 'Could not connect to SafeResale server');
+      return false;
+    } finally {
+      setIsPairing(false);
+    }
+  }, []);
+
+  const detectHardwareWithPermission = useCallback(async () => {
+    const res = await requestDeviceHardwarePermissions();
+    if (res.brand) {
+      setDeclaredBrand(res.brand);
+    }
+    return { brand: res.brand, labels: res.labels };
+  }, [setDeclaredBrand]);
 
   const reportProgress = useCallback(async () => {
     if (!sessionId || !token) return;
@@ -150,11 +263,7 @@ export function PairingProvider({ children }: { children: ReactNode }) {
       throw new Error('Not connected to a SafeResale session. Please ensure token is valid.');
     }
     const apiBase = getApiBase();
-    const deviceInfo = {
-      model: navigator.userAgent.slice(0, 80),
-      platform: navigator.platform,
-      device_type: 'laptop',
-    };
+    const deviceInfo = getLaptopHardwareInfo(declaredBrand, declaredModel);
 
     const res = await fetch(`${apiBase}/diagnosis/sessions/${sessionId}/results`, {
       method: 'POST',
@@ -177,7 +286,7 @@ export function PairingProvider({ children }: { children: ReactNode }) {
       score: Math.round(data.diagnostic_score ?? 0),
       received: !!data.received,
     };
-  }, [sessionId, token]);
+  }, [sessionId, token, declaredBrand, declaredModel]);
 
   return (
     <PairingContext.Provider
@@ -185,9 +294,17 @@ export function PairingProvider({ children }: { children: ReactNode }) {
         token,
         sessionId,
         listingId,
+        declaredBrand,
+        declaredModel,
+        listingTitle,
+        hardwareInfo,
         isPaired,
         isPairing,
         pairingError,
+        setDeclaredBrand,
+        setDeclaredModel,
+        connectWithToken,
+        detectHardwareWithPermission,
         reportProgress,
         submitResults,
       }}

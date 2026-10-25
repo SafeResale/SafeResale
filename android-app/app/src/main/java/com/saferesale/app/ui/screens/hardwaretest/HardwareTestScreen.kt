@@ -97,8 +97,8 @@ fun TestTile(test: HardwareTestItem, onRun: () -> Unit) {
                 when (test.status) {
                     TestStatus.IDLE    -> "Tap to test"
                     TestStatus.RUNNING -> "Testing…"
-                    TestStatus.PASS    -> "✓ Pass"
-                    TestStatus.FAIL    -> "✗ Not available"
+                    TestStatus.PASS    -> "Pass"
+                    TestStatus.FAIL    -> "Not available"
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = iconColor,

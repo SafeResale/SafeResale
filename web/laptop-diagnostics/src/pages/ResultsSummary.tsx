@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'wouter';
 import { motion } from 'framer-motion';
-import { ArrowLeft, RefreshCw, CheckCircle2, ShieldCheck, Laptop } from 'lucide-react';
+import { ArrowLeft, RefreshCw, CheckCircle2, ShieldCheck, Laptop, Cpu } from 'lucide-react';
 import { useTestContext, type TestId, type TestStatus } from '@/context/TestContext';
 import { usePairing, getApiBase } from '@/context/PairingContext';
+import { getLaptopHardwareInfo } from '@/lib/deviceTelemetry';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import confetti from 'canvas-confetti';
@@ -45,7 +46,17 @@ function syncStatus(status: TestStatus): string {
 
 export function ResultsSummary() {
   const { results, resetAll } = useTestContext();
-  const { token: pairToken, sessionId, listingId: pairListingId, isPaired, submitResults } = usePairing();
+  const {
+    token: pairToken,
+    sessionId,
+    listingId: pairListingId,
+    declaredBrand,
+    declaredModel,
+    listingTitle,
+    hardwareInfo,
+    isPaired,
+    submitResults
+  } = usePairing();
 
   const [listingId, setListingId] = useState(pairListingId || localStorage.getItem('saferesale-listing-id') || '');
   const [token, setToken] = useState(pairToken || '');
@@ -68,25 +79,19 @@ export function ResultsSummary() {
 
   useEffect(() => {
     if (passed > 0 && failed === 0 && untested === 0) {
-      const end = Date.now() + 3000;
-      const frame = () => {
-        confetti({ particleCount: 4, angle: 60,  spread: 55, origin: { x: 0 }, colors: ['#0F8B8D', '#2FA84F'] });
-        confetti({ particleCount: 4, angle: 120, spread: 55, origin: { x: 1 }, colors: ['#0F8B8D', '#2FA84F'] });
-        if (Date.now() < end) requestAnimationFrame(frame);
-      };
-      frame();
+      confetti({ particleCount: 70, spread: 80, origin: { y: 0.6 } });
     }
   }, [passed, failed, untested]);
 
-  const radius = 58;
+  const radius = 54;
   const circ = 2 * Math.PI * radius;
-  const dashOffset = circ - (score / 100) * circ;
+  const dashOffset = circ - (circ * score) / 100;
 
   const stats = [
-    { key: 'PASS',      value: passed,      color: 'var(--color-status-pass)' },
-    { key: 'FAIL',      value: failed,      color: 'var(--color-status-fail)' },
-    { key: 'N/A',       value: unsupported, color: 'var(--color-status-idle)' },
-    { key: 'UNTESTED',  value: untested,    color: 'var(--color-status-idle)' },
+    { key: 'PASSED',   value: passed,      color: 'var(--color-status-pass)' },
+    { key: 'FAILED',   value: failed,      color: 'var(--color-status-fail)' },
+    { key: 'N/A',      value: unsupported, color: 'var(--color-status-idle)' },
+    { key: 'UNTESTED', value: untested,    color: 'var(--color-status-idle)' },
   ];
 
   const prepareTestsPayload = () => {
@@ -135,8 +140,9 @@ export function ResultsSummary() {
     setSyncResult(null);
     try {
       const tests = prepareTestsPayload();
+      const deviceInfo = getLaptopHardwareInfo(declaredBrand, declaredModel);
       const body = {
-        device: { model: navigator.userAgent.slice(0, 60), os_version: navigator.platform, sdk: 0 },
+        device: deviceInfo,
         category: 'laptop',
         skipped: tests.length === 0,
         tests,
@@ -213,6 +219,52 @@ export function ResultsSummary() {
                   <span className="font-mono text-[9px] tracking-[0.15em] text-muted-foreground uppercase mt-1.5">{stat.key}</span>
                 </div>
               ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Hardware & Device Telemetry Card */}
+        <div className="rounded-lg border border-border bg-card p-5">
+          <div className="flex items-center justify-between pb-3 border-b border-border mb-4">
+            <div className="flex items-center gap-2">
+              <Laptop className="w-4 h-4 text-primary" />
+              <h3 className="font-semibold text-sm text-foreground">
+                {declaredModel ? `Diagnosed Device: ${declaredModel}` : 'Detected Laptop Hardware'}
+              </h3>
+            </div>
+            <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground bg-secondary px-2.5 py-1 rounded">
+              {hardwareInfo.platform}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 text-xs">
+            <div className="bg-secondary/40 p-2.5 rounded border border-border/50">
+              <span className="text-[10px] font-mono text-muted-foreground uppercase block mb-0.5">Operating System</span>
+              <span className="font-medium text-foreground">{hardwareInfo.os}</span>
+            </div>
+            <div className="bg-secondary/40 p-2.5 rounded border border-border/50">
+              <span className="text-[10px] font-mono text-muted-foreground uppercase block mb-0.5">Graphics / GPU</span>
+              <span className="font-medium text-foreground truncate block" title={hardwareInfo.gpu}>{hardwareInfo.gpu}</span>
+            </div>
+            <div className="bg-secondary/40 p-2.5 rounded border border-border/50">
+              <span className="text-[10px] font-mono text-muted-foreground uppercase block mb-0.5">Processor Cores</span>
+              <span className="font-medium text-foreground">{hardwareInfo.cores} Logical Cores</span>
+            </div>
+            <div className="bg-secondary/40 p-2.5 rounded border border-border/50">
+              <span className="text-[10px] font-mono text-muted-foreground uppercase block mb-0.5">RAM Memory</span>
+              <span className="font-medium text-foreground">{hardwareInfo.memory_gb ? `${hardwareInfo.memory_gb} GB RAM` : 'System RAM'}</span>
+            </div>
+            <div className="bg-secondary/40 p-2.5 rounded border border-border/50">
+              <span className="text-[10px] font-mono text-muted-foreground uppercase block mb-0.5">Display Panel</span>
+              <span className="font-medium text-foreground">{hardwareInfo.screen} ({hardwareInfo.pixel_ratio}x scale)</span>
+            </div>
+            <div className="bg-secondary/40 p-2.5 rounded border border-border/50">
+              <span className="text-[10px] font-mono text-muted-foreground uppercase block mb-0.5">Touchscreen</span>
+              <span className="font-medium text-foreground">{hardwareInfo.touchscreen ? 'Supported (Multi-Touch)' : 'Non-Touch Display'}</span>
+            </div>
+            <div className="bg-secondary/40 p-2.5 rounded border border-border/50 col-span-2">
+              <span className="text-[10px] font-mono text-muted-foreground uppercase block mb-0.5">Diagnostics Bench</span>
+              <span className="font-medium text-foreground">{hardwareInfo.browser} on {hardwareInfo.platform}</span>
             </div>
           </div>
         </div>

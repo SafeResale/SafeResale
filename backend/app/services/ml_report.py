@@ -47,6 +47,12 @@ async def models_report(listing_id: str) -> dict:
     dets = await db.detections.find({"listing_id": oid}).to_list(100)
     cond = await db.condition_predictions.find_one({"listing_id": oid}, sort=[("created_at", -1)])
     auths = await db.authenticity.find({"listing_id": oid}).to_list(100)
+    if not auths and images:
+        try:
+            from app.api.verification import analyze_authenticity_for_listing
+            auths = await analyze_authenticity_for_listing(str(oid))
+        except Exception:
+            pass
 
     flat: list[dict] = []
     for d in dets:
@@ -135,6 +141,15 @@ async def models_report(listing_id: str) -> dict:
     # ---- M6 image quality ----
     raw_qas = [img.get("server_quality") or {} for img in images if img.get("server_quality")]
     qas = [q for q in raw_qas if "error" not in q and isinstance(q.get("quality_score"), (int, float))]
+    if not qas and images:
+        try:
+            from app.services.image_quality import refresh_server_quality
+            await refresh_server_quality(str(oid))
+            images = await db.listing_images.find({"listing_id": oid}).to_list(100)
+            raw_qas = [img.get("server_quality") or {} for img in images if img.get("server_quality")]
+            qas = [q for q in raw_qas if "error" not in q and isinstance(q.get("quality_score"), (int, float))]
+        except Exception:
+            pass
     passed = sum(1 for q in qas if q.get("passed"))
     if not qas:
         if raw_qas:

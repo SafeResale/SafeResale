@@ -40,6 +40,7 @@ fun MarketMainScreen(
     initialCategory: String?,
     onOpenThread: (String) -> Unit = onOpenListing,
     onDiagnoseDevice: (() -> Unit)? = null,
+    onResumeCheck: ((listingId: String, category: String, step: String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val marketNav = rememberNavController()
@@ -87,6 +88,7 @@ fun MarketMainScreen(
                     token = token,
                     onOpenListing = onOpenListing,
                     onNewCheck = onStartCheck,
+                    onResumeCheck = onResumeCheck,
                 )
             }
             composable("profile") {
@@ -113,42 +115,42 @@ private fun MarketBottomBar(
     onSell: () -> Unit,
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 4.dp,
-        shadowElevation = 10.dp,
-        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        color = Color(0xFF141619),
+        tonalElevation = 6.dp,
+        shadowElevation = 12.dp,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        border = BorderStroke(1.dp, Color(0x1FFFFFFF)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = 10.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceAround,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Home
-            ModernNavItem(
+            // Explore (Home)
+            BentoNavItem(
                 tab = "home",
                 icon = Icons.Default.Home,
-                label = "Home",
+                label = "Explore",
                 selected = selected == "home",
                 onSelect = onSelect,
                 modifier = Modifier.weight(1f)
             )
 
             // Chat
-            ModernNavItem(
+            BentoNavItem(
                 tab = "inbox",
                 icon = Icons.AutoMirrored.Filled.Chat,
-                label = "Chat",
+                label = "Chats",
                 selected = selected == "inbox",
                 onSelect = onSelect,
                 modifier = Modifier.weight(1f)
             )
 
-            // Prominent Center "+" Circle Action
+            // Prominent Scan / Sell Center Action
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -157,28 +159,25 @@ private fun MarketBottomBar(
             ) {
                 Surface(
                     onClick = onSell,
-                    shape = CircleShape,
-                    color = TerritoryAccent,
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFF10B981),
+                    border = BorderStroke(1.dp, Color(0x33FFFFFF)),
                     shadowElevation = 6.dp,
-                    tonalElevation = 4.dp,
-                    modifier = Modifier.size(50.dp)
+                    modifier = Modifier.size(width = 46.dp, height = 44.dp)
                 ) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Icon(
                             Icons.Default.Add,
-                            contentDescription = "Post an ad",
+                            contentDescription = "Post / Scan",
                             tint = Color.White,
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(24.dp)
                         )
                     }
                 }
             }
 
-            // My Ads
-            ModernNavItem(
+            // My Ads / Saved
+            BentoNavItem(
                 tab = "myads",
                 icon = Icons.Default.Sell,
                 label = "My Ads",
@@ -188,7 +187,7 @@ private fun MarketBottomBar(
             )
 
             // Profile
-            ModernNavItem(
+            BentoNavItem(
                 tab = "profile",
                 icon = Icons.Default.Person,
                 label = "Profile",
@@ -201,7 +200,7 @@ private fun MarketBottomBar(
 }
 
 @Composable
-private fun ModernNavItem(
+private fun BentoNavItem(
     tab: String,
     icon: ImageVector,
     label: String,
@@ -210,41 +209,39 @@ private fun ModernNavItem(
     modifier: Modifier = Modifier
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val activeColor = TerritoryAccent
-    val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+    val emerald = Color(0xFF10B981)
+    val muted = Color(0xFF9CA3AF)
 
-    Column(
+    Surface(
         modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = { onSelect(tab) }
             )
-            .padding(vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+            .padding(vertical = 4.dp, horizontal = 2.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) Color(0xFF1F2226) else Color.Transparent
     ) {
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(12.dp))
-                .background(if (selected) activeColor.copy(alpha = 0.12f) else Color.Transparent)
-                .padding(horizontal = 12.dp, vertical = 4.dp),
-            contentAlignment = Alignment.Center
+        Column(
+            modifier = Modifier.padding(vertical = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
             Icon(
                 icon,
                 contentDescription = label,
-                tint = if (selected) activeColor else inactiveColor,
-                modifier = Modifier.size(22.dp)
+                tint = if (selected) emerald else muted,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = label,
+                fontSize = 10.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) Color.White else muted
             )
         }
-        Spacer(Modifier.height(2.dp))
-        Text(
-            label,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) activeColor else inactiveColor,
-            maxLines = 1,
-        )
     }
 }

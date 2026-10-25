@@ -82,9 +82,12 @@ async def analyze_authenticity_for_listing(listing_id: str) -> list:
     sim = os.environ.get("AUTHENTICITY_PROVIDER", "stub").lower() != "real"
     if sim:
         try:
-            import sys
-            sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "ml" / "m3_authenticity"))
-            from provider import provider_for  # type: ignore
+            try:
+                from app.services.m3_authenticity import provider_for
+            except ImportError:
+                import sys
+                sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "ml" / "m3_authenticity"))
+                from provider import provider_for  # type: ignore
             provider = provider_for(simulated=True)
             from app.core.storage import storage as _storage
             paths = [str(Path(_storage.base) / img.get("stored_key", "")) for img in images if img.get("stored_key")]
@@ -180,10 +183,7 @@ async def run_diagnostics(listing_id: str, request: Request, user=Depends(get_cu
     db = get_db()
     # use canonical scoring service (device-diagnostics-contract.md + ml/device_diagnostics)
     try:
-        import sys
-        from pathlib import Path
-        sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "ml" / "device_diagnostics"))
-        from services.diagnostics import compute_diagnostics  # type: ignore
+        from app.services.diagnostics import compute_diagnostics
         scored = compute_diagnostics(body if isinstance(body, dict) else {})
         score = int(scored.get("score", 0))
         # enrich with scored metadata
@@ -251,12 +251,11 @@ async def latest_scores(listing_id: str, user=Depends(get_current_user)):
             else:
                 flat_dets.extend(doc.get("detections", []))
         synth = decide_with_stops(risk or {}, listing or {}, images, flat_dets, diagnostic=diag)
-        if synth.get("review_reasons"):
-            decision_dict["review_reasons"] = synth["review_reasons"]
-            decision_dict["actionable_tips"] = synth.get("actionable_tips", [])
-            decision_dict["reasons"] = synth.get("reasons", decision_dict.get("reasons", []))
-        if synth.get("status") == "review":
-            decision_dict["status"] = "review"
+        decision_dict["review_reasons"] = synth.get("review_reasons", [])
+        decision_dict["actionable_tips"] = synth.get("actionable_tips", [])
+        decision_dict["reasons"] = synth.get("reasons", decision_dict.get("reasons", []))
+        if synth.get("status"):
+            decision_dict["status"] = synth["status"]
             decision_dict["reason_code"] = synth.get("reason_code", decision_dict.get("reason_code"))
 
     out = {
@@ -387,9 +386,14 @@ async def score_listing(listing_id: str):
             upsert["status"] = "blocked"
         elif decision_status == "review" and listing.get("status") in ("draft", "capturing", "submitted", "verifying"):
             upsert["status"] = "review"
+        elif decision_status == "approved" and listing.get("status") in ("draft", "capturing", "submitted", "verifying", "review"):
+            upsert["status"] = "approved"
         if decision.get("review_reasons"):
             upsert["review_reasons"] = decision["review_reasons"]
             upsert["actionable_tips"] = decision.get("actionable_tips", [])
+        else:
+            upsert["review_reasons"] = []
+            upsert["actionable_tips"] = []
         await db.listings.update_one({"_id": oid}, {"$set": upsert})
     return {**risk, "decision": decision, "badge": badge}, listing
 

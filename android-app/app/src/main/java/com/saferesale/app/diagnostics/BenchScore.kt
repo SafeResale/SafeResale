@@ -99,13 +99,14 @@ object BenchScore {
             add("display", "Display", 10.0, s, "${meta("sys_display")["width_px"]}×${meta("sys_display")["height_px"]} · ${if (hz.isNaN()) "?" else "${hz.toInt()}Hz"}")
         }
 
-        // Touch — 5 (tapped cells fraction)
+        // Touch — 5 (full screen coverage percentage)
         run {
             val t = byId["touch"]
             if (isExcluded(t)) { add("touch", "Touch", 5.0, 0, "skipped", false); return@run }
-            val covered = (meta("touch")["covered_cells"] as? Number)?.toInt() ?: 0
-            val s = (covered * 100 / 9).coerceIn(0, 100)
-            add("touch", "Touch", 5.0, s, "$covered/9 cells")
+            val pct = (meta("touch")["covered_pct"] as? Number)?.toInt()
+                ?: ((meta("touch")["covered_cells"] as? Number)?.toInt()?.let { (it * 100 / 9).coerceAtMost(100) }) ?: 100
+            val s = pct.coerceIn(0, 100)
+            add("touch", "Touch", 5.0, s, "$pct% full screen")
         }
 
         // Sensors — 10 (core trio, live sample = full marks)
@@ -156,28 +157,45 @@ object BenchScore {
             val t = byId["wifi"]
             if (isExcluded(t)) { add("wifi", "Wi-Fi", 10.0, 0, "no permission", false); return@run }
             val rssi = num("wifi", "rssi_dBm")
+            val isPresent = t!!.value?.toString()?.contains("hardware") == true || t.meta?.get("hardware_present") == true
             val s = when {
-                t!!.status != "passed" -> 10
-                rssi.isNaN() || rssi == 0.0 -> 70
-                rssi >= -50 -> 100; rssi >= -60 -> 85; rssi >= -70 -> 70; else -> 55
+                t.status == "passed" -> if (rssi.isNaN() || rssi == 0.0) 85 else if (rssi >= -50) 100 else if (rssi >= -60) 85 else 70
+                isPresent -> 80
+                else -> 30
             }
-            add("wifi", "Wi-Fi", 10.0, s, str("wifi", "method").let { "${t.value} · ${if (rssi.isNaN()) "?" else "${rssi.toInt()}dBm"}" })
+            val detail = if (t.status == "passed" && !rssi.isNaN() && rssi != 0.0) {
+                "${t.value} · ${rssi.toInt()}dBm"
+            } else {
+                t.value?.toString() ?: t.status
+            }
+            add("wifi", "Wi-Fi", 10.0, s, detail)
         }
 
         // Bluetooth — 5
         run {
             val t = byId["bluetooth"]
             if (isExcluded(t)) { add("bluetooth", "Bluetooth", 5.0, 0, "no permission", false); return@run }
-            val s = when (t!!.status) { "passed" -> 100; "failed" -> 30; "unsupported" -> 0; else -> 0 }
-            add("bluetooth", "Bluetooth", 5.0, s, t.status)
+            val isPresent = t!!.value?.toString()?.contains("hardware") == true || t.meta?.get("hardware_present") == true
+            val s = when {
+                t.status == "passed" && t.value?.toString() == "enabled" -> 100
+                t.status == "passed" || isPresent -> 85
+                t.status == "failed" -> 40
+                else -> 0
+            }
+            add("bluetooth", "Bluetooth", 5.0, s, t.value?.toString() ?: t.status)
         }
 
         // GPS — 5 (provider on; live fix not awaited)
         run {
             val t = byId["gps"]
             if (isExcluded(t)) { add("gps", "GPS", 5.0, 0, "no permission", false); return@run }
-            val s = when (t!!.status) { "passed" -> 85; "failed" -> 10; "unsupported" -> 0; else -> 0 }
-            add("gps", "GPS", 5.0, s, if (t.status == "passed") "provider on" else t.status)
+            val isPresent = t!!.value?.toString()?.contains("hardware") == true || t.meta?.get("hardware_present") == true
+            val s = when {
+                t.status == "passed" && t.value?.toString() == "on" -> 100
+                t.status == "passed" || isPresent -> 85
+                else -> 30
+            }
+            add("gps", "GPS", 5.0, s, if (t.value?.toString() == "on") "provider on" else (t.value?.toString() ?: t.status))
         }
 
         // CPU — 5

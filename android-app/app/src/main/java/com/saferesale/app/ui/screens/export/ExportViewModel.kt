@@ -105,7 +105,7 @@ class ExportViewModel @Inject constructor(
                 appendLine("Patch:       ${security.securityPatchLevel}")
                 appendLine("Encrypted:   ${if (security.isEncrypted) "Yes" else "No"}")
                 appendLine("Biometric:   ${if (security.hasBiometric) "Available" else "None"}")
-                appendLine("Rooted:      ${if (security.isRooted) "Yes ⚠" else "No"}")
+                appendLine("Rooted:      ${if (security.isRooted) "Yes (Warning)" else "No"}")
                 appendLine("ADB:         ${if (security.isAdbEnabled) "Enabled" else "Disabled"}")
                 appendLine()
                 appendLine("═══════════════════════════════════")

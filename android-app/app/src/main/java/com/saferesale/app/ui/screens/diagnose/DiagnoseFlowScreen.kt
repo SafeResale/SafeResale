@@ -28,8 +28,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.saferesale.app.data.ApiClient
+import com.saferesale.app.data.CreateDiagnosisSessionReq
+import com.saferesale.app.data.TokenStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * DiagnoseFlowScreen
@@ -61,14 +65,13 @@ fun DiagnoseFlowScreen(
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    val scope = rememberCoroutineScope()
 
     val isLaptop = remember(category) {
         val cat = category.trim().lowercase()
         cat in listOf("laptop", "computer", "pc", "macbook", "notebook", "desktop")
     }
 
-    var stage by remember { mutableStateOf("confirm") } // confirm | creating | token | polling | done | error
+    var stage by remember { mutableStateOf("confirm") } // confirm | creating | token | done | error
     var pairingToken by remember { mutableStateOf<String?>(null) }
     var sessionId by remember { mutableStateOf<String?>(null) }
     var expiresAt by remember { mutableStateOf<Double?>(null) }
@@ -97,14 +100,67 @@ fun DiagnoseFlowScreen(
         }
     }
 
-    // Polling loop: observes real backend-confirmed state
+    // Handles creating or regenerating a diagnosis session when stage is "creating"
+    LaunchedEffect(stage) {
+        if (stage != "creating") return@LaunchedEffect
+        try {
+            val authToken = token.ifBlank { TokenStore.access(context) ?: "" }
+            val res = withContext(Dispatchers.IO) {
+                if (sessionId != null) {
+                    ApiClient.service.regenerateDiagnosisToken(sessionId!!, "Bearer $authToken")
+                } else {
+                    ApiClient.service.createDiagnosisSession(
+                        CreateDiagnosisSessionReq(listing_id = listingId, category = category, force_new = true),
+                        "Bearer $authToken",
+                    )
+                }
+            }
+            val sess = res["session"] as? Map<*, *>
+            val sid = sess?.get("_id")?.toString() ?: sessionId
+            var rawTok = res["token"]?.toString()
+
+            // If token is null/blank, immediately regenerate to guarantee seller gets an active token
+            if (rawTok.isNullOrBlank() && sid != null) {
+                try {
+                    val regenRes = withContext(Dispatchers.IO) {
+                        ApiClient.service.regenerateDiagnosisToken(sid, "Bearer $authToken")
+                    }
+                    rawTok = regenRes["token"]?.toString()
+                    expiresAt = (regenRes["expires_at"] as? Number)?.toDouble()
+                    diagnosisState = "token_generated"
+                } catch (_: Exception) {}
+            } else {
+                expiresAt = (res["expires_at"] as? Number)?.toDouble()
+                diagnosisState = sess?.get("state")?.toString() ?: "token_generated"
+            }
+
+            sessionId = sid
+            pairingToken = rawTok
+            statusText = if (isLaptop) {
+                "Waiting for laptop to open diagnostic link..."
+            } else {
+                "Waiting for Diagnosis app to pair using the token above."
+            }
+            errorMessage = null
+            stage = "token"
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            errorMessage = e.localizedMessage ?: e.message ?: "Failed to generate pairing link"
+            stage = "error"
+        }
+    }
+
+    // Polling loop: continuously observes real backend-confirmed state while in "token" stage
     LaunchedEffect(sessionId, stage) {
         val sid = sessionId ?: return@LaunchedEffect
-        if (stage != "token" && stage != "polling") return@LaunchedEffect
-        stage = "polling"
+        if (stage != "token") return@LaunchedEffect
+        val authToken = token.ifBlank { TokenStore.access(context) ?: "" }
         while (true) {
             try {
-                val res = ApiClient.service.diagnosisSession(sid, pairingToken, "Bearer $token")
+                val res = withContext(Dispatchers.IO) {
+                    ApiClient.service.diagnosisSession(sid, pairingToken, "Bearer $authToken")
+                }
                 val s = res["session"] as? Map<*, *>
                 val st = s?.get("state")?.toString() ?: diagnosisState
                 diagnosisState = st
@@ -137,14 +193,17 @@ fun DiagnoseFlowScreen(
                 }
 
                 if (st == "results_received") {
-                    // Finalize backend verification
                     try {
-                        val verRes = ApiClient.service.verifyDiagnosisSession(sid, "Bearer $token")
+                        val verRes = withContext(Dispatchers.IO) {
+                            ApiClient.service.verifyDiagnosisSession(sid, "Bearer $authToken")
+                        }
                         diagnosisState = "verification_completed"
                         statusText = "Verification completed."
                         val sDoc = verRes["session"] as? Map<*, *>
                         val resDoc = sDoc?.get("results") as? Map<*, *>
                         diagnosticScore = (resDoc?.get("score") as? Number)?.toInt()
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (_: Exception) {}
                     stage = "done"
                     break
@@ -160,10 +219,11 @@ fun DiagnoseFlowScreen(
                     errorMessage = statusText
                     break
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                errorMessage = e.message
-                stage = "error"
-                break
+                // Transient polling issue (e.g. timeout or temporary network fluctuation) — log and retry
+                android.util.Log.w("DiagnoseFlow", "Transient polling issue: ${e.message}")
             }
             delay(2500)
         }
@@ -227,24 +287,8 @@ fun DiagnoseFlowScreen(
                         }
                         Button(
                             onClick = {
+                                errorMessage = null
                                 stage = "creating"
-                                scope.launch {
-                                    try {
-                                        val res = ApiClient.service.createDiagnosisSession(
-                                            mapOf("listing_id" to listingId, "category" to category),
-                                            "Bearer $token",
-                                        )
-                                        val sess = res["session"] as? Map<*, *>
-                                        sessionId = sess?.get("_id")?.toString()
-                                        pairingToken = res["token"]?.toString()
-                                        expiresAt = (res["expires_at"] as? Number)?.toDouble()
-                                        diagnosisState = sess?.get("state")?.toString() ?: "token_generated"
-                                        stage = "token"
-                                    } catch (e: Exception) {
-                                        errorMessage = e.message
-                                        stage = "error"
-                                    }
-                                }
                             },
                             modifier = Modifier.weight(1f).height(48.dp)
                         ) {
@@ -257,7 +301,7 @@ fun DiagnoseFlowScreen(
                     Spacer(Modifier.height(16.dp))
                     Text(if (isLaptop) "Generating diagnostic link..." else "Generating pairing token...", fontSize = 16.sp)
                 }
-                "token", "polling" -> {
+                "token" -> {
                     if (isLaptop) {
                         // Laptop Diagnosis Web Link Flow
                         Text(
@@ -429,19 +473,33 @@ fun DiagnoseFlowScreen(
                                 )
                                 Spacer(Modifier.height(12.dp))
                                 Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .clickable {
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    TextButton(
+                                        onClick = {
                                             pairingToken?.let {
                                                 clipboard.setText(AnnotatedString(it))
                                                 copiedToast = true
                                             }
                                         }
-                                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                                ) {
-                                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy", modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(if (copiedToast) "Copied!" else "Copy Token", fontSize = 12.sp)
+                                    ) {
+                                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy", modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(if (copiedToast) "Copied!" else "Copy Token", fontSize = 13.sp)
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    TextButton(
+                                        onClick = {
+                                            errorMessage = null
+                                            stage = "creating"
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.Refresh, contentDescription = "New Token", modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("New Token", fontSize = 13.sp)
+                                    }
                                 }
                             }
                         }
@@ -477,6 +535,21 @@ fun DiagnoseFlowScreen(
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+
+                    if (diagnosisState in listOf("paired", "in_progress") || pairingToken.isNullOrBlank()) {
+                        Spacer(Modifier.height(12.dp))
+                        OutlinedButton(
+                            onClick = {
+                                errorMessage = null
+                                stage = "creating"
+                            },
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Reset & Generate Fresh Token", fontSize = 12.sp)
+                        }
                     }
 
                     Spacer(Modifier.height(24.dp))
@@ -555,26 +628,12 @@ fun DiagnoseFlowScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (sessionId != null) {
                             Button(onClick = {
+                                errorMessage = null
                                 stage = "creating"
-                                scope.launch {
-                                    try {
-                                        val res = ApiClient.service.regenerateDiagnosisToken(sessionId!!, "Bearer $token")
-                                        val sess = res["session"] as? Map<*, *>
-                                        sessionId = sess?.get("_id")?.toString() ?: sessionId
-                                        pairingToken = res["token"]?.toString()
-                                        expiresAt = (res["expires_at"] as? Number)?.toDouble()
-                                        errorMessage = null
-                                        diagnosisState = "token_generated"
-                                        stage = "token"
-                                    } catch (e: Exception) {
-                                        errorMessage = e.message
-                                        stage = "error"
-                                    }
-                                }
                             }) {
                                 Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Regenerate Token")
+                                Text(if (sessionId != null) "Regenerate Token" else "Retry")
                             }
                         }
                         OutlinedButton(onClick = onSkip) { Text("Skip") }

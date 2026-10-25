@@ -168,3 +168,128 @@ def test_device_mismatch_samsung_f15_vs_a35():
     assert any("SafeResale Diagnosis app on the actual" in tip for tip in decision["actionable_tips"])
 
 
+
+
+def test_laptop_browser_diagnostics_lenovo_yoga():
+    # Declared listing is a Lenovo Yoga 9i laptop
+    listing = {
+        "title": "Lenovo Lenovo Yoga 9i (14) - Model 2021",
+        "category": "laptop",
+        "brand": "Lenovo",
+        "model": "Lenovo Yoga 9i (14)",
+    }
+    # Diagnostics submitted from browser with rich hardware telemetry
+    diagnostic = {
+        "category": "laptop",
+        "score": 95,
+        "device": {
+            "device_type": "laptop",
+            "is_browser": True,
+            "brand": "Lenovo",
+            "model": "Lenovo Yoga 9i (14)",
+            "os": "Windows 10 / 11 (64-bit)",
+            "platform": "Windows",
+            "gpu": "Intel(R) Iris(R) Xe Graphics",
+            "gpu_vendor": "Intel",
+            "cores": 8,
+            "memory_gb": 16,
+            "screen": "1920x1080",
+            "touchscreen": True,
+            "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            "hardware_summary": "Windows 10 / 11 (64-bit) • Intel(R) Iris(R) Xe Graphics • 8 Cores • 16GB RAM • Touchscreen (1920x1080)",
+        },
+        "tests": [
+            {"id": "keyboard", "name": "Keyboard", "status": "passed"},
+            {"id": "display", "name": "Display panel", "status": "passed"},
+            {"id": "battery", "name": "Battery", "status": "passed"},
+        ],
+    }
+
+    ident = identify_item(listing, diagnostic=diagnostic)
+    # Must NOT report device mismatch or mistakenly identify as Apple
+    assert ident["device_mismatch"] is False
+    assert ident["brand"] == "Lenovo"
+    assert "Yoga" in ident["model"]
+    assert ident["verification_status"] == "confirmed_by_diagnostics"
+    assert any("Intel(R) Iris(R) Xe Graphics" in f for f in ident["confirmed_facts"])
+    assert any("8 logical cores" in f for f in ident["confirmed_facts"])
+    assert any("Touchscreen" in f for f in ident["confirmed_facts"])
+
+    report = reconcile_assessment(listing, diagnostic=diagnostic)
+    assert report["device_mismatch"] is False
+    assert not any("Device mismatch" in disc for disc in report["discrepancies"])
+    assert not any("Apple" in disc for disc in report["discrepancies"])
+
+
+def test_laptop_browser_diagnostics_raw_user_agent_no_apple():
+    # Legacy browser submission where model field contained raw User-Agent
+    listing = {
+        "title": "Lenovo Yoga 9i",
+        "category": "laptop",
+        "brand": "Lenovo",
+        "model": "Yoga 9i",
+    }
+    diagnostic = {
+        "category": "laptop",
+        "score": 90,
+        "device": {
+            "device_type": "laptop",
+            "model": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            "platform": "Win32",
+        },
+    }
+
+    ident = identify_item(listing, diagnostic=diagnostic)
+    assert ident["device_mismatch"] is False
+    assert ident["brand"] == "Lenovo"
+    assert ident["brand"] != "Apple"
+
+
+def test_laptop_real_cross_platform_mismatch():
+    # Seller listed Apple MacBook, but diagnostics ran on a Windows PC
+    listing = {
+        "title": "Apple MacBook Pro M2",
+        "category": "laptop",
+        "brand": "Apple",
+        "model": "MacBook Pro 14",
+    }
+    diagnostic = {
+        "category": "laptop",
+        "score": 85,
+        "device": {
+            "device_type": "laptop",
+            "is_browser": True,
+            "brand": "PC Laptop",
+            "os": "Windows 10 / 11 (64-bit)",
+            "platform": "Windows",
+            "gpu": "Intel(R) Iris(R) Xe Graphics",
+        },
+    }
+
+    ident = identify_item(listing, diagnostic=diagnostic)
+    assert ident["device_mismatch"] is True
+    assert ident["device_mismatch_detail"] is not None
+    assert "Apple" in ident["device_mismatch_detail"]["declared_device"]
+    assert any("Device mismatch" in d for d in ident["discrepancies"])
+
+
+def test_xiaomi_redmi_regulatory_model_identification():
+    # Xiaomi Redmi 12 5G (regulatory model 23076RN4BI, brand Redmi, codename sky)
+    listing = {"title": "redmi 12 5g", "brand": "Xiaomi", "model": "Redmi 12 5G", "category": "mobile"}
+    diagnostic = {
+        "category": "mobile",
+        "device": {
+            "model": "Xiaomi 23076RN4BI",
+            "manufacturer": "Xiaomi",
+            "brand": "Redmi",
+            "device": "sky",
+            "os_version": "Android 14",
+            "sdk": 34,
+        },
+    }
+    res = identify_item(listing, diagnostic=diagnostic)
+    assert res["verification_status"] == "confirmed_by_diagnostics"
+    assert res["brand"] == "Xiaomi"
+    assert res["model"] == "Redmi 12 5G"
+    assert res["device_mismatch"] is False
+    assert len(res["discrepancies"]) == 0

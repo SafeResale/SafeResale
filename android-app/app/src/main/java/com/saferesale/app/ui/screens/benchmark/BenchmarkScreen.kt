@@ -34,7 +34,7 @@ fun BenchmarkScreen(navController: NavController, vm: BenchmarkViewModel = hiltV
         // Disclaimer
         GlassCard(Modifier.fillMaxWidth()) {
             Text(
-                "⚡ CoreV Internal Benchmark",
+                "CoreV Internal Benchmark",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, color = AmberWarm)
             )
             Spacer(Modifier.height(4.dp))

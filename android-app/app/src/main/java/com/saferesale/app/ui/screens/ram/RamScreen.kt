@@ -35,7 +35,7 @@ fun RamScreen(navController: NavController, vm: RamViewModel = hiltViewModel()) 
             InfoRow("Free",          "${info.freeRamMB} MB")
             InfoRow("Cached",        "${info.cached} MB")
             InfoRow("Buffers",       "${info.buffers} MB")
-            InfoRow("Low Memory",    if (info.isLowMemory) "Yes ⚠" else "No")
+            InfoRow("Low Memory",    if (info.isLowMemory) "Yes (Low)" else "No")
             InfoRow("LM Threshold",  "${info.threshold} MB")
         }
         if (info.swapTotal > 0) {

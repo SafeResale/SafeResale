@@ -6,6 +6,7 @@ import android.hardware.SensorManager
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
+import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -93,7 +94,18 @@ class HardwareTestViewModel @Inject constructor(
             context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
         }
         val effect = VibrationEffect.createOneShot(200, VibrationEffect.DEFAULT_AMPLITUDE)
-        vibrator.vibrate(effect)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            try {
+                val attrs = VibrationAttributes.Builder()
+                    .setUsage(VibrationAttributes.USAGE_HARDWARE_FEEDBACK)
+                    .build()
+                vibrator.vibrate(effect, attrs)
+            } catch (_: Exception) {
+                vibrator.vibrate(effect)
+            }
+        } else {
+            vibrator.vibrate(effect)
+        }
         true
     } catch (e: Exception) { false }
 

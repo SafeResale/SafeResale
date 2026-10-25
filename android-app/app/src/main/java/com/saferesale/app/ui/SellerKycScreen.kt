@@ -476,7 +476,7 @@ private fun KycFormAndOtpStep(
                     Icon(Icons.Default.CheckCircle, null, tint = Color(0xFF00C853), modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        "Authentication successful ✓",
+                        "Authentication successful",
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
                         color = Color(0xFF00A844),
                     )
@@ -622,7 +622,7 @@ private fun KycSuccessProfileStep(
                 DetailRow(label = "Verified Name", value = fullName)
                 DetailRow(label = "Document", value = idType.label)
                 DetailRow(label = "Doc Number", value = maskedId)
-                DetailRow(label = "Authentication Provider", value = "DigiLocker Verified ✓")
+                DetailRow(label = "Authentication Provider", value = "DigiLocker Verified")
                 DetailRow(label = "Seller Status", value = "Verified Seller (Eligible to List)")
             }
         }

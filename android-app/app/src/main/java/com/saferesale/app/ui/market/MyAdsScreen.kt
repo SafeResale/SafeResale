@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Photo
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -39,6 +40,7 @@ fun MyAdsScreen(
     token: String?,
     onOpenListing: (String) -> Unit,
     onNewCheck: () -> Unit,
+    onResumeCheck: ((listingId: String, category: String, step: String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
@@ -51,6 +53,7 @@ fun MyAdsScreen(
     var reloadKey by remember { mutableIntStateOf(0) }
     var actionListingId by remember { mutableStateOf<String?>(null) }
     var listingToDelete by remember { mutableStateOf<MarketListing?>(null) }
+    var listingToResume by remember { mutableStateOf<MarketListing?>(null) }
 
     LaunchedEffect(reloadKey) {
         busy = true
@@ -158,10 +161,29 @@ fun MyAdsScreen(
                         onRemove = {
                             listingToDelete = listing
                         },
+                        onContinue = {
+                            listingToResume = listing
+                        },
                     )
                 }
             }
         }
+    }
+
+    // Resume Sheet to continue verification, run diagnostics again, or resubmit
+    if (listingToResume != null) {
+        val target = listingToResume!!
+        ResumeListingBottomSheet(
+            listing = target,
+            onDismiss = { listingToResume = null },
+            onResumeStep = { step ->
+                val cat = target.category.ifBlank { "mobile" }
+                onResumeCheck?.invoke(target._id, cat, step)
+            },
+            onRemove = {
+                listingToDelete = target
+            }
+        )
     }
 
     // Confirmation Dialog for deleting / removing draft or ad
@@ -233,6 +255,7 @@ private fun MyListingCard(
     onClick: () -> Unit,
     onMarkSold: () -> Unit,
     onRemove: () -> Unit,
+    onContinue: (() -> Unit)? = null,
 ) {
     val isDraft = listing.status.lowercase() == "draft"
     val isSold = listing.status.lowercase() in listOf("sold", "sold_out", "soldout")
@@ -360,7 +383,7 @@ private fun MyListingCard(
                 )
 
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // For drafts: show "Remove" option
+                    // For drafts: show both "Remove" and prominent "Continue"
                     if (isDraft) {
                         OutlinedButton(
                             onClick = onRemove,
@@ -377,11 +400,37 @@ private fun MyListingCard(
                                 Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(Modifier.width(4.dp))
                             }
-                            Text("Remove draft", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                            Text("Remove", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                        }
+
+                        if (onContinue != null) {
+                            Button(
+                                onClick = onContinue,
+                                enabled = !isProcessing,
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Continue", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                            }
                         }
                     }
-                    // For active items: show "Mark as Sold"
+                    // For active items: show "Mark as Sold" and "Re-verify"
                     else if (isActive) {
+                        if (onContinue != null) {
+                            OutlinedButton(
+                                onClick = onContinue,
+                                enabled = !isProcessing,
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Re-verify", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                            }
+                        }
+
                         OutlinedButton(
                             onClick = onMarkSold,
                             enabled = !isProcessing,
@@ -401,8 +450,36 @@ private fun MyListingCard(
                             }
                         }
                     }
+                    // For in-review or other unfinished items: allow removing and resuming/diagnosing
+                    else if (!isSold) {
+                        OutlinedButton(
+                            onClick = onRemove,
+                            enabled = !isProcessing,
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                        ) {
+                            Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Remove", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                        }
+
+                        if (onContinue != null) {
+                            Button(
+                                onClick = onContinue,
+                                enabled = !isProcessing,
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Resume / Diagnose", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                            }
+                        }
+                    }
                     // For already sold items: display badge and allow removing
-                    else if (isSold) {
+                    else {
                         Surface(
                             color = Color(0xFFFFF7ED),
                             shape = RoundedCornerShape(6.dp),

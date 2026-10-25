@@ -272,12 +272,12 @@ private fun LiveInspectionTrackerView(
                 Column(Modifier.weight(1f)) {
                     Text(
                         when (status) {
-                            "requested" -> "Awaiting Inspector Acceptance ⏱️"
-                            "assigned" -> "Inspector Assigned! 🔍"
-                            "travelling" -> "Inspector On the Way 🛵"
-                            "arrived" -> "Inspector Arrived at Location 📍"
-                            "in_progress" -> "Hardware Diagnostic Underway ⚙️"
-                            "completed" -> "Inspection Certified & Scored ✅"
+                            "requested" -> "Awaiting Inspector Acceptance"
+                            "assigned" -> "Inspector Assigned"
+                            "travelling" -> "Inspector On the Way"
+                            "arrived" -> "Inspector Arrived at Location"
+                            "in_progress" -> "Hardware Diagnostic Underway"
+                            "completed" -> "Inspection Certified & Scored"
                             else -> status.replaceFirstChar { it.uppercase() }
                         },
                         style = MaterialTheme.typography.titleMedium,
@@ -322,9 +322,9 @@ private fun LiveInspectionTrackerView(
             val steps = listOf(
                 Triple("Request Placed", "Buyer requested on-site inspection", 1),
                 Triple("Inspector Assigned", if (statusIndex >= 2) "$inspectorName confirmed" else "Waiting for inspector pickup", 2),
-                Triple("On the Way 🛵", if (statusIndex >= 3) "En route to seller's location" else "Transit to device address", 3),
-                Triple("Physical Diagnostic ⚙️", if (statusIndex >= 4) "18-point hardware check" else "On-site hardware testing", 4),
-                Triple("Certified & Scored ✅", if (statusIndex >= 5) "AI Quality Score: ${score?.toInt() ?: 85}/100" else "Trust certificate generation", 5),
+                Triple("On the Way", if (statusIndex >= 3) "En route to seller's location" else "Transit to device address", 3),
+                Triple("Physical Diagnostic", if (statusIndex >= 4) "18-point hardware check" else "On-site hardware testing", 4),
+                Triple("Certified & Scored", if (statusIndex >= 5) "AI Quality Score: ${score?.toInt() ?: 85}/100" else "Trust certificate generation", 5),
             )
 
             steps.forEachIndexed { idx, (stepTitle, stepDesc, stepNum) ->

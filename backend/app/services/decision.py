@@ -105,9 +105,18 @@ def decide_with_stops(risk: dict, listing: dict, images: list[dict], detections:
         diag_items = []
         for b in diag.get("basis", []):
             if b == "touch":
-                diag_items.append("Touch screen test was skipped (0/9 cells touched)")
+                t_obj = next((t for t in (diagnostic.get("tests") or []) if t.get("id") == "touch"), None)
+                cov = (t_obj.get("meta") or {}).get("covered_pct") if t_obj else None
+                if cov is not None and cov > 0:
+                    diag_items.append(f"Touch screen coverage was {cov}% (full screen coverage recommended)")
+                else:
+                    diag_items.append("Touch screen digitizer test was incomplete")
             elif b == "wifi":
-                diag_items.append("Wi-Fi was disconnected during hardware testing")
+                diag_items.append("Wi-Fi was disconnected (please turn on Wi-Fi in settings)")
+            elif b == "bluetooth":
+                diag_items.append("Bluetooth was disabled (please turn on Bluetooth in settings)")
+            elif b == "gps":
+                diag_items.append("Location/GPS was turned off (please turn on Location in settings)")
             elif b in ("battery", "battery_health"):
                 diag_items.append("Battery health check failed")
             elif b == "camera":
@@ -118,7 +127,7 @@ def decide_with_stops(risk: dict, listing: dict, images: list[dict], detections:
                 diag_items.append(f"{b} check failed")
         if diag_items:
             review_reasons.append(f"Hardware diagnostics incomplete: {'; '.join(diag_items)}.")
-            actionable_tips.append("Re-running hardware diagnostics on Wi-Fi and completing the touch grid can resolve hardware flags.")
+            actionable_tips.append("Turn on Wi-Fi and Bluetooth in quick settings and complete the full-screen touch test to verify hardware.")
 
     # 4. Physical / visual defects
     if phys.get("score", 0) >= 35:

@@ -51,8 +51,9 @@ try:
 except Exception:
     pass
 try:
-    from app.api.escrow import router as escrow_router  # type: ignore
+    from app.api.escrow import router as escrow_router, buyer_router as buyer_escrow_router  # type: ignore
     app.include_router(escrow_router)
+    app.include_router(buyer_escrow_router)
 except Exception:
     pass
 try:

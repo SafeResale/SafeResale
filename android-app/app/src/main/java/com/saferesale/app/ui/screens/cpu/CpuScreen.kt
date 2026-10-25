@@ -42,7 +42,7 @@ fun CpuScreen(navController: NavController, vm: CpuViewModel = hiltViewModel()) 
                 val pct = freq.toFloat() / maxF.toFloat() * 100f
                 Spacer(Modifier.height(4.dp))
                 ProgressBarRow(
-                    label  = "Core $i ${if (info.coreOnline.getOrElse(i) { true }) "" else "⏸ Offline"}",
+                    label  = "Core $i ${if (info.coreOnline.getOrElse(i) { true }) "" else "(Offline)"}",
                     percent = pct,
                     color  = CpuColor,
                     suffix  = if (freq > 0) "${freq} MHz" else "Idle"

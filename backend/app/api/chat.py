@@ -183,8 +183,23 @@ async def send_message(listing_id: str, body: SendIn, request: Request, user=Dep
                 "$inc": {f"unread_counts.{str(other_id)}": 1},
             },
         )
-    # Ensure sender unread stays 0 (inc not applied to sender)
-    # If thread was pre-existing, unread for sender should be untouched; we set it to 0 only if it didn't exist before
+
+    # Send push notification to the recipient
+    try:
+        from app.core.fcm import send_notification
+        sender_user = await db.users.find_one({"_id": sender_id})
+        sender_name = sender_user.get("full_name") or sender_user.get("name") or sender_user.get("email") or "User"
+        notif_title = f"Message on {listing.get('title', 'Ad')[:24]}"
+        notif_body = f"{sender_name}: {msg[:80]}"
+        await send_notification(
+            user_id=other_id,
+            title=notif_title,
+            body=notif_body,
+            data={"listing_id": listing_id, "thread_id": str(thread_id), "type": "chat"},
+            notification_type="chat"
+        )
+    except Exception as e:
+        print(f"[chat] notification warning: {e}")
 
     return {
         "message": {

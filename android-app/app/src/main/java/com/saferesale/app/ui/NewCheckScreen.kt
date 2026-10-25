@@ -270,6 +270,10 @@ fun NewCheckScreen(
                                 msg = "Please enter a valid price (> 0)"
                                 return@Button
                             }
+                            if (p > 499999) {
+                                msg = "Maximum allowed price is ₹4,99,999"
+                                return@Button
+                            }
 
                             busy = true
                             msg = ""
