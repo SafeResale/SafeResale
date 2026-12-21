@@ -25,6 +25,16 @@ import com.saferesale.app.domain.model.ReportRequest
 import com.saferesale.app.domain.model.UserProfile
 import com.saferesale.app.domain.model.UserProfileDetails
 
+data class ChatMessagesResult(
+    val messages: List<ChatMessage>,
+    val total: Int,
+    val otherUserName: String? = null,
+    val listingTitle: String? = null,
+    val listingPrice: Double? = null,
+    val acceptedOfferPrice: Double? = null,
+    val offerStatus: String? = null,
+)
+
 object MarketplaceRepository {
 
     fun bearer(token: String?) = "Bearer ${token.orEmpty()}"
@@ -33,9 +43,13 @@ object MarketplaceRepository {
         token: String?,
         category: String?,
         page: Int,
-        pageSize: Int
-    ): ListingsResponse =
-        ApiClient.service.listings(category, page, pageSize, bearer(token))
+        pageSize: Int,
+        search: String = "",
+        sort: String = "newest",
+    ): ListingsResponse {
+        val result = ApiClient.service.listings(category, page, pageSize, bearer(token), search, sort)
+        return result.copy(items = result.items.filter { it.status == "approved" || it.status == "published" })
+    }
 
     suspend fun myListings(token: String?): List<MarketListing> =
         ApiClient.service.myListings(bearer(token)).items
@@ -179,7 +193,7 @@ object MarketplaceRepository {
         page: Int = 1,
         pageSize: Int = 50,
         withUser: String? = null
-    ): Pair<List<ChatMessage>, Int> {
+    ): ChatMessagesResult {
         val raw = ApiClient.service.chatMessages(listingId, page, pageSize, withUser, bearer(token))
         val list = raw["messages"] as? List<*> ?: emptyList<Any>()
         val total = (raw["total"] as? Number)?.toInt() ?: 0
@@ -191,12 +205,29 @@ object MarketplaceRepository {
                 sender_id = m["sender_id"]?.toString() ?: "",
                 message = m["message"]?.toString() ?: m["body"]?.toString() ?: "",
                 offer_price = (m["offer_price"] as? Number)?.toDouble(),
+                offer_status = m["offer_status"]?.toString(),
                 created_at = (m["created_at"] as? Number)?.toDouble() ?: 0.0,
                 type = m["type"]?.toString() ?: "text",
                 read = m["read"] as? Boolean ?: false,
             )
         }
-        return msgs to total
+        val otherUserMap = raw["other_user"] as? Map<String, Any>
+        val otherName = otherUserMap?.get("name")?.toString()
+        val listingMap = raw["listing"] as? Map<String, Any>
+        val lTitle = listingMap?.get("title")?.toString()
+        val lPrice = (listingMap?.get("price") as? Number)?.toDouble()
+        val accOffer = (raw["accepted_offer_price"] as? Number)?.toDouble()
+        val oStatus = raw["offer_status"]?.toString()
+
+        return ChatMessagesResult(
+            messages = msgs,
+            total = total,
+            otherUserName = otherName,
+            listingTitle = lTitle,
+            listingPrice = lPrice,
+            acceptedOfferPrice = accOffer,
+            offerStatus = oStatus,
+        )
     }
 
     suspend fun sendMessage(
@@ -208,6 +239,12 @@ object MarketplaceRepository {
     ): Map<String, Any> {
         return ApiClient.service.chatSend(listingId, ChatSendReq(message, offerPrice, recipientId), bearer(token))
     }
+
+    suspend fun acceptOffer(token: String?, messageId: String): Map<String, Any> =
+        ApiClient.service.chatAcceptOffer(messageId, bearer(token))
+
+    suspend fun rejectOffer(token: String?, messageId: String): Map<String, Any> =
+        ApiClient.service.chatRejectOffer(messageId, bearer(token))
 
     suspend fun blockUser(token: String?, userId: String): Map<String, Any> =
         ApiClient.service.chatBlock(userId, bearer(token))

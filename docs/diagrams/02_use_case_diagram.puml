@@ -1,0 +1,91 @@
+@startuml SafeResale_Use_Case_Diagram
+title SafeResale Platform — UML Use Case Diagram
+
+left to right direction
+skinparam packageStyle rectangle
+skinparam shadowing false
+skinparam roundcorner 12
+skinparam defaultFontName "Segoe UI", Arial, sans-serif
+skinparam defaultFontSize 14
+
+' PPT Slide Optimized Styling
+skinparam rectangle {
+    BackgroundColor #FFFFFF
+    BorderColor #1D4ED8
+    BorderThickness 2
+    FontColor #0F172A
+    FontStyle bold
+    FontSize 16
+}
+
+skinparam usecase {
+    BackgroundColor #F8FAFC
+    BorderColor #334155
+    BorderThickness 1.5
+    FontColor #0F172A
+    FontSize 13
+    FontStyle bold
+    ArrowColor #475569
+    ArrowThickness 1.5
+}
+
+skinparam actor {
+    BackgroundColor #EFF6FF
+    BorderColor #1D4ED8
+    FontColor #1E3A8A
+    FontStyle bold
+    FontSize 14
+}
+
+' Primary Actors (Left)
+actor "Seller" as Seller
+actor "Buyer" as Buyer
+
+' System Boundary (SafeResale Core Workflows)
+rectangle "SafeResale Verified Marketplace" {
+    usecase "Post Verified Listing\n(RC & Diagnostics)" as UC_Post
+    usecase "Browse & View\nTrust Report" as UC_Browse
+    usecase "Chat & Negotiate" as UC_Chat
+    usecase "Request Doorstep\nInspection" as UC_ReqInsp
+    usecase "Conduct Physical\nInspection" as UC_DoInsp
+    usecase "Pay via SafePay\nEscrow" as UC_Escrow
+    usecase "Release Payment\nvia Handover OTP" as UC_Release
+    usecase "Report Dispute" as UC_Dispute
+    usecase "Moderate & Arbitrate\nDisputes" as UC_Admin
+}
+
+' Secondary & External Actors (Right)
+actor "Field Inspector" as Inspector
+actor "Administrator" as Admin
+actor "Payment Gateway\n(Escrow UPI)" as Bank <<System>>
+
+' Seller Interactions
+Seller --> UC_Post
+Seller --> UC_Chat
+Seller --> UC_Release
+
+' Buyer Interactions
+Buyer --> UC_Browse
+Buyer --> UC_Chat
+Buyer --> UC_ReqInsp
+Buyer --> UC_Escrow
+Buyer --> UC_Release
+Buyer --> UC_Dispute
+
+' Field Inspector Interaction
+Inspector --> UC_DoInsp
+
+' Administrator Interaction
+Admin --> UC_Admin
+
+' Payment Gateway Interactions
+UC_Escrow --> Bank
+UC_Release --> Bank
+UC_Admin --> Bank
+
+' Core Relationships
+UC_Release ..> UC_Escrow : <<include>>
+UC_Dispute ..> UC_Release : <<extend>>
+UC_DoInsp ..> UC_ReqInsp : <<include>>
+
+@enduml

@@ -1,0 +1,26 @@
+@startuml SafeResale_Verification_Pipeline
+title SafeResale - AI Verification Pipeline (Internal, not a use case diagram)
+
+start
+:Receive submitted listing with captured images;
+:Run server-side image quality validation (OpenCV);
+if (Quality passes?) then (yes)
+  :Compute perceptual hashes (duplicate detection);
+  :Run defect detection (YOLO11 or stub provider);
+  :Run condition classification;
+  if (Diagnostic-capable category?) then (yes)
+    :Run Android device diagnostics;
+  else (no)
+    :Skip diagnostics (apply missing-data penalty);
+  endif
+  :Compute seller & price anomaly signals;
+  :Calculate risk score (0.4*Physical + 0.4*Diagnostic + 0.2*Behavioral);
+  :Generate decision (Approved / Review / Blocked);
+  :Generate verification report & trust badge;
+  :Persist results and audit entry;
+else (no)
+  :Mark listing as review/blocked with reason codes;
+  :Notify seller to retake failed images;
+endif
+stop
+@enduml

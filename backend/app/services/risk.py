@@ -56,7 +56,9 @@ def _is_hardware_defect(t: dict) -> bool:
     return True
 
 
-def diagnostic_risk(diagnostics: dict | None) -> Dict[str, Any]:
+def diagnostic_risk(diagnostics: dict | None, is_device: bool = True) -> Dict[str, Any]:
+    if not is_device:
+        return {"score": 0.0, "confidence": 1.0, "basis": ["not_applicable"], "missing_penalty": 0}
     if not diagnostics or diagnostics.get("skipped"):
         return {"score": 30, "confidence": 0.5, "basis": ["skipped"], "missing_penalty": 10}
     tests = diagnostics.get("tests", [])
@@ -84,11 +86,17 @@ def behavioral_risk(signals: list[dict] | None, price_anomaly: dict | None = Non
     basis = [s.get("signal","") for s in signals[:3]]
     return {"score": score, "confidence": 0.6, "basis": basis}
 
-def compute_risk(physical: dict, diagnostic: dict, behavioral: dict) -> Dict[str, Any]:
-    raw = round(0.4 * physical["score"] + 0.4 * diagnostic["score"] + 0.2 * behavioral["score"], 1)
-    # confidence adjustment: penalize low confidence
-    min_conf = min(physical.get("confidence",0.5), diagnostic.get("confidence",0.5), behavioral.get("confidence",0.5))
-    adjusted = raw + (1 - min_conf) * 5
+def compute_risk(physical: dict, diagnostic: dict, behavioral: dict, is_device: bool = True) -> Dict[str, Any]:
+    if is_device:
+        raw = round(0.4 * physical["score"] + 0.4 * diagnostic["score"] + 0.2 * behavioral["score"], 1)
+        min_conf = min(physical.get("confidence", 0.5), diagnostic.get("confidence", 0.5), behavioral.get("confidence", 0.5))
+        adjusted = raw + (1 - min_conf) * 5
+    else:
+        # For non-devices (vehicles, watches, appliances, etc.):
+        # Risk is driven by physical inspection & photos (65%) and seller behavioral trust (35%)
+        raw = round(0.65 * physical["score"] + 0.35 * behavioral["score"], 1)
+        min_conf = min(physical.get("confidence", 0.5), behavioral.get("confidence", 0.5))
+        adjusted = raw + (1 - min_conf) * 5
     adjusted = round(min(100, adjusted), 1)
     return {
         "physical_risk": physical, "diagnostic_risk": diagnostic, "behavioral_risk": behavioral,

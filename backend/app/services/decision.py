@@ -1,6 +1,6 @@
 """Decision engine — hard stops + bands + badge per 02-requirements.md R-DECISION."""
 
-def hard_stops(listing: dict, images: list[dict], detections: list[dict]) -> list[dict]:
+def hard_stops(listing: dict, images: list[dict], detections: list[dict], visual_analysis: dict | None = None) -> list[dict]:
     stops = []
     # missing required angles: the six canonical faces are mandatory, the two
     # 45° angles are optional bonus coverage (front_45 / back_45 do not count
@@ -38,6 +38,104 @@ def hard_stops(listing: dict, images: list[dict], detections: list[dict]) -> lis
             if y < 1990 or y > 2030:
                 stops.append({"code": "HARD_INVALID_YEAR", "level": "danger", "message": f"Year {y} invalid"})
         except: pass
+
+    # AI Visual & Vehicle Consistency Checks
+    cat = str(listing.get("category") or "").lower().strip()
+    is_veh_cat = any(v in cat for v in ("bike", "car", "vehicle", "scooter", "motorcycle", "auto"))
+
+    if visual_analysis and visual_analysis.get("status") == "classified" and float(visual_analysis.get("confidence") or 0) >= 0.5:
+        is_veh = bool(visual_analysis.get("is_vehicle"))
+        det_cat = str(visual_analysis.get("detected_category") or "other").lower().strip()
+        veh_type = str(visual_analysis.get("vehicle_type") or "none").lower().strip()
+        desc = str(visual_analysis.get("visual_description") or "").strip()
+
+        if is_veh_cat:
+            if not is_veh:
+                desc_snip = f" ({desc[:120]})" if desc else ""
+                stops.append({
+                    "code": "HARD_NOT_A_VEHICLE",
+                    "level": "danger",
+                    "message": f"Uploaded photos do not depict a vehicle (detected: {det_cat}{desc_snip}). Authentic vehicle photos are required.",
+                })
+            elif cat == "car" and veh_type in ("motorcycle", "scooter", "bike"):
+                stops.append({
+                    "code": "HARD_VEHICLE_CATEGORY_MISMATCH",
+                    "level": "danger",
+                    "message": f"Uploaded photos depict a two-wheeler ({veh_type}), which does not match listing category 'car'.",
+                })
+            elif cat == "bike" and veh_type == "car":
+                stops.append({
+                    "code": "HARD_VEHICLE_CATEGORY_MISMATCH",
+                    "level": "danger",
+                    "message": f"Uploaded photos depict a car/four-wheeler, which does not match listing category 'bike'.",
+                })
+        else:
+            if is_veh:
+                stops.append({
+                    "code": "HARD_CATEGORY_IMAGE_MISMATCH",
+                    "level": "danger",
+                    "message": f"Uploaded photos depict a vehicle ({veh_type}), which does not match listing category '{cat}'.",
+                })
+
+    # Parivahan RC vs Listing Details Cross-Validation
+    if is_veh_cat:
+        rc_ver = listing.get("rc_verification") or {}
+        rc_data = rc_ver.get("rc_data") or listing.get("compliance") or {}
+        veh_spec = rc_data.get("vehicle", {}) if isinstance(rc_data, dict) else {}
+        rc_class = str(veh_spec.get("class") or "").upper()
+        rc_maker = str(veh_spec.get("maker") or rc_data.get("maker") or "").upper()
+        rc_model = str(veh_spec.get("model") or rc_data.get("model") or "").upper()
+
+        if rc_class:
+            is_two_wheeler_rc = any(k in rc_class for k in ("2WN", "SCOOTER", "M-CYCLE", "TWO WHEELER", "MOTORCYCLE"))
+            is_four_wheeler_rc = any(k in rc_class for k in ("LMV", "MOTOR CAR", "CAR", "FOUR WHEELER", "4WN"))
+
+            if cat == "car" and is_two_wheeler_rc:
+                stops.append({
+                    "code": "HARD_RC_CATEGORY_MISMATCH",
+                    "level": "danger",
+                    "message": f"Parivahan RC registration ({rc_class}) is a two-wheeler, which conflicts with listing category 'car'.",
+                })
+            elif cat == "bike" and is_four_wheeler_rc:
+                stops.append({
+                    "code": "HARD_RC_CATEGORY_MISMATCH",
+                    "level": "danger",
+                    "message": f"Parivahan RC registration ({rc_class}) is a four-wheeler/car, which conflicts with listing category 'bike'.",
+                })
+
+            if visual_analysis and visual_analysis.get("status") == "classified" and float(visual_analysis.get("confidence") or 0) >= 0.5:
+                if is_two_wheeler_rc and visual_analysis.get("vehicle_type") == "car":
+                    stops.append({
+                        "code": "HARD_VISUAL_RC_MISMATCH",
+                        "level": "danger",
+                        "message": f"Uploaded photos show a car, but Parivahan registration is for a two-wheeler ({rc_maker} {rc_model}).",
+                    })
+                elif is_four_wheeler_rc and visual_analysis.get("vehicle_type") in ("motorcycle", "scooter"):
+                    stops.append({
+                        "code": "HARD_VISUAL_RC_MISMATCH",
+                        "level": "danger",
+                        "message": f"Uploaded photos show a two-wheeler, but Parivahan registration is for a car ({rc_maker} {rc_model}).",
+                    })
+
+        decl_brand = str(listing.get("brand") or "").strip().upper()
+        decl_title = str(listing.get("title") or "").strip().upper()
+
+        if rc_maker:
+            major_brands = ["MARUTI", "SUZUKI", "HONDA", "HYUNDAI", "TATA", "TOYOTA", "MAHINDRA", "BAJAJ", "TVS", "YAMAHA", "ROYAL ENFIELD", "KTM", "HERO"]
+            conflict = False
+            for b in major_brands:
+                in_decl = (b in decl_brand) or (b in decl_title)
+                in_rc = (b in rc_maker) or (b in rc_model)
+                if in_decl and not in_rc:
+                    conflict = True
+                    break
+            if conflict:
+                stops.append({
+                    "code": "HARD_VEHICLE_DATA_MISMATCH",
+                    "level": "danger",
+                    "message": f"Declared vehicle brand/model ({decl_brand or decl_title}) contradicts Parivahan official RC record ({rc_maker} {rc_model}).",
+                })
+
     return stops
 
 def badge_for(decision_status: str, listing_status: str) -> str:
@@ -49,19 +147,68 @@ def badge_for(decision_status: str, listing_status: str) -> str:
         return "inspection_pending"
     return "restricted"
 
-def decide_with_stops(risk: dict, listing: dict, images: list[dict], detections: list[dict], diagnostic: dict | None = None) -> dict:
+def decide_with_stops(
+    risk: dict,
+    listing: dict,
+    images: list[dict],
+    detections: list[dict],
+    diagnostic: dict | None = None,
+    visual_analysis: dict | None = None,
+) -> dict:
     from app.services.risk import decide as risk_decide
     from app.services.item_identification import identify_item
-    stops = hard_stops(listing, images, detections)
+
+    cat = str(listing.get("category") or "").lower().strip()
+    is_device = cat in ("mobile", "laptop", "tablet", "phone", "smartphone")
+
+    stops = hard_stops(listing, images, detections, visual_analysis=visual_analysis)
     if stops:
-        stop_msgs = [s.get("message") for s in stops if s.get("message")]
+        stop_msgs = []
+        actionable_tips = []
+        for s in stops:
+            code = s.get("code")
+            msg = s.get("message")
+            if code == "HARD_NOT_A_VEHICLE":
+                stop_msgs.append(msg or "Uploaded photos do not depict a vehicle.")
+                actionable_tips.append("Upload authentic, clear photos of the actual vehicle showing all 6 required angles. Do not upload photos of other objects or interiors.")
+            elif code == "HARD_VEHICLE_CATEGORY_MISMATCH":
+                stop_msgs.append(msg or "Uploaded photos do not match the listing vehicle category.")
+                actionable_tips.append("Update the listing category to match the vehicle shown in your photos, or upload photos of the correct vehicle.")
+            elif code == "HARD_CATEGORY_IMAGE_MISMATCH":
+                stop_msgs.append(msg or "Uploaded photos do not match the listing category.")
+                actionable_tips.append(f"Upload authentic photos of the actual {cat} you are selling.")
+            elif code == "HARD_RC_CATEGORY_MISMATCH":
+                stop_msgs.append(msg or "Registration certificate category conflicts with listing category.")
+                actionable_tips.append("Ensure the entered registration number corresponds to the correct vehicle category (car vs bike).")
+            elif code == "HARD_VEHICLE_DATA_MISMATCH":
+                stop_msgs.append(msg or "Declared vehicle brand/model contradicts Parivahan official RC records.")
+                actionable_tips.append("Update the listing title, brand, and model to match the vehicle on the official Parivahan registration certificate.")
+            elif code == "HARD_VISUAL_RC_MISMATCH":
+                stop_msgs.append(msg or "Uploaded vehicle photos conflict with registration certificate records.")
+                actionable_tips.append("Upload photos of the vehicle matching the registration certificate, or check that you entered the correct plate number.")
+            elif code == "HARD_DUPLICATE_IMAGES":
+                stop_msgs.append("Duplicate images detected across required photo angles.")
+                actionable_tips.append("Re-take distinct photos showing each angle of the actual item (front, back, left, right, top, bottom). Do not reuse the same photo for multiple angles.")
+            elif code == "HARD_CRITICAL_DEFECT":
+                stop_msgs.append("Critical defect detected (e.g. severe liquid ingress or structural crack).")
+                actionable_tips.append("Items with critical defects cannot pass automated certification. Request an on-site physical inspection for certified evaluation.")
+            elif code == "HARD_INVALID_PRICE":
+                stop_msgs.append("Listing price is invalid or outside realistic range.")
+                actionable_tips.append("Update the listing price with a valid amount greater than 0.")
+            elif code == "HARD_INVALID_YEAR":
+                stop_msgs.append("Model year is outside realistic range.")
+                actionable_tips.append("Update the manufacturing year in listing details.")
+            else:
+                stop_msgs.append(msg or "Verification stop triggered.")
+                actionable_tips.append("Please resolve the flagged verification requirements to proceed.")
+
         return {
             "status": "blocked",
             "reason_code": stops[0]["code"],
             "reasons": stops,
             "hard_stops": stops,
-            "review_reasons": stop_msgs or ["Listing blocked due to safety or quality hard stops."],
-            "actionable_tips": ["Please resolve the flagged hard stops to proceed."],
+            "review_reasons": stop_msgs,
+            "actionable_tips": actionable_tips,
         }
     base = dict(risk_decide(risk))
     base["hard_stops"] = stops
@@ -74,9 +221,9 @@ def decide_with_stops(risk: dict, listing: dict, images: list[dict], detections:
     diag = risk.get("diagnostic_risk") or {}
     behav = risk.get("behavioral_risk") or {}
 
-    # 1. Device Hardware Mismatch check (e.g. user listed Samsung F15, but diagnosis ran on Samsung Galaxy A35)
+    # 1. Device Hardware Mismatch check (only for electronic devices)
     has_device_mismatch = False
-    if diagnostic and isinstance(diagnostic, dict) and diagnostic.get("device"):
+    if is_device and diagnostic and isinstance(diagnostic, dict) and diagnostic.get("device"):
         try:
             ident = identify_item(listing, images=images, detections=detections, diagnostic=diagnostic)
             if ident.get("device_mismatch"):
@@ -100,8 +247,8 @@ def decide_with_stops(risk: dict, listing: dict, images: list[dict], detections:
             review_reasons.append("Listed price deviates significantly from typical market rates.")
         actionable_tips.append("Adjust price closer to market value to lower behavioral risk.")
 
-    # 3. Diagnostic checks
-    if diag.get("score", 0) >= 25 or diag.get("basis"):
+    # 3. Diagnostic checks (only applicable to devices)
+    if is_device and (diag.get("score", 0) >= 25 or (diag.get("basis") and diag.get("basis") != ["not_applicable"])):
         diag_items = []
         for b in diag.get("basis", []):
             if b == "touch":

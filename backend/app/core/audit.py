@@ -11,3 +11,6 @@ async def log(actor_id=None, actor_role=None, action="", target_type=None, targe
         })
     except Exception:
         pass
+
+
+audit_log = log

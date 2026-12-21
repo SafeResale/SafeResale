@@ -8,53 +8,101 @@ from bson import ObjectId
 from app.core.storage import storage
 
 
-def analyze_image_quality(image_path: str, blur_threshold: float = 250.0) -> dict:
-    """Run OpenCV image-quality checks (blur, exposure, glare)."""
+def analyze_image_quality(image_path: str, blur_threshold: float = 40.0) -> dict:
+    """Run OpenCV image-quality checks (blur, exposure, glare) with realistic thresholds.
+    
+    Accepts clear product photos while flagging genuinely blurry, severely underexposed (pitch black),
+    severely overexposed (blown out), or glare-obscured images.
+    """
     import cv2
     image = cv2.imread(image_path)
     if image is None:
         raise ValueError(f"Could not read image: {image_path}")
 
-    grayscale = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    # Normalize image size for consistent Laplacian variance and glare metrics regardless of camera resolution
+    h, w = image.shape[:2]
+    max_dim = max(h, w)
+    if max_dim > 1024:
+        scale = 1024.0 / max_dim
+        norm_img = cv2.resize(image, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
+    else:
+        norm_img = image
+
+    grayscale = cv2.cvtColor(norm_img, cv2.COLOR_BGR2GRAY)
     blur_score = float(cv2.Laplacian(grayscale, cv2.CV_64F).var())
     luminance = float(grayscale.mean())
 
-    if luminance < 85.0:
+    # Realistic exposure classification:
+    # Severe underexposure: < 25.0 (pitch black or unusable in darkness)
+    # Mild underexposure: 25.0 to 45.0 (dark subject / ambient)
+    # Good exposure: 45.0 to 200.0 (normal indoor/outdoor lighting for dark or light items)
+    # Mild overexposure: 200.0 to 225.0 (bright background/lighting)
+    # Severe overexposure: > 225.0 (blown out / washed out)
+    if luminance < 25.0:
+        exposure = "severely_underexposed"
+    elif luminance < 45.0:
         exposure = "underexposed"
-    elif luminance > 160.0:
+    elif luminance > 225.0:
+        exposure = "severely_overexposed"
+    elif luminance > 200.0:
         exposure = "overexposed"
     else:
         exposure = "good"
 
-    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    # Glare detection via HSV:
+    # Highlights are high-value with low saturation
+    hsv = cv2.cvtColor(norm_img, cv2.COLOR_BGR2HSV)
     saturation = hsv[:, :, 1]
     value = hsv[:, :, 2]
-    glare_pixels = (value >= 240) & (saturation <= 60)
+    glare_pixels = (value >= 245) & (saturation <= 50)
     glare_ratio = float(glare_pixels.mean())
 
     score = 100.0
-    if blur_score < blur_threshold:
-        score -= 40.0
-    if exposure in ("underexposed", "overexposed"):
-        score -= 30.0
-    if glare_ratio > 0.059:
-        score -= 20.0
-    quality_score = max(0.0, min(100.0, score))
+    critical_flags = []
+    advisory_flags = []
 
-    flags = []
-    if blur_score < blur_threshold:
-        flags.append("blurry")
-    if exposure == "underexposed":
-        flags.append("underexposed")
-    if exposure == "overexposed":
-        flags.append("overexposed")
-    if glare_ratio > 0.059:
-        flags.append("glare")
+    # Blur evaluation:
+    # Severe blur (< 25.0) heavily penalizes; moderate blur (< 40.0) reduces score
+    if blur_score < 25.0:
+        score -= 50.0
+        critical_flags.append("blurry")
+    elif blur_score < blur_threshold:
+        score -= 20.0
+        advisory_flags.append("slightly_soft")
+
+    # Exposure evaluation:
+    if exposure == "severely_underexposed":
+        score -= 50.0
+        critical_flags.append("underexposed")
+    elif exposure == "underexposed":
+        score -= 15.0
+        advisory_flags.append("low_lighting")
+    elif exposure == "severely_overexposed":
+        score -= 50.0
+        critical_flags.append("overexposed")
+    elif exposure == "overexposed":
+        score -= 15.0
+        advisory_flags.append("high_brightness")
+
+    # Glare evaluation:
+    # Normal product reflections on screen/metal are 5-12%; severe glare > 20%
+    if glare_ratio > 0.20:
+        score -= 40.0
+        critical_flags.append("glare")
+    elif glare_ratio > 0.12:
+        score -= 15.0
+        advisory_flags.append("minor_reflection")
+
+    quality_score = max(0.0, min(100.0, score))
+    all_issues = critical_flags + advisory_flags
+
+    # Passed rule: No critical flags and quality score >= 50.0
+    passed = len(critical_flags) == 0 and quality_score >= 50.0
 
     return {
-        "quality_score": quality_score,
-        "issues": flags,
-        "passed": len(flags) == 0,
+        "quality_score": round(quality_score, 1),
+        "issues": all_issues,
+        "passed": passed,
         "details": {
             "blur_score": round(blur_score, 2),
             "luminance": round(luminance, 2),

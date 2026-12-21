@@ -1,5 +1,7 @@
 package com.saferesale.app.ui.market
 
+import com.saferesale.app.DIAGNOSTIC_CATEGORIES
+
 import android.app.Activity
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.filled.CreditCard
@@ -194,8 +196,9 @@ fun ListingDetailScreen(
         bottomBar = {
             val listing = (listingState as? ApiState.Success)?.data
             val isOwnListing = currentUserId != null && listing != null && currentUserId == listing.seller_id
+            val decision = (scoresState as? ApiState.Success)?.data?.decision?.get("status")?.toString()
 
-            Surface(color = Color.White, shadowElevation = 8.dp) {
+            Surface(modifier = Modifier.navigationBarsPadding(), color = MaterialTheme.colorScheme.surface, shadowElevation = 8.dp) {
                 if (isOwnListing) {
                     val isDraft = listing?.status?.lowercase() == "draft"
                     Row(
@@ -216,7 +219,7 @@ fun ListingDetailScreen(
                             Text("Remove", fontWeight = FontWeight.Bold)
                         }
 
-                        Button(
+                        if (onResumeCheck != null && canResumeListing(listing?.status)) Button(
                             onClick = { showResumeSheet = true },
                             enabled = !isDeleting,
                             modifier = Modifier.weight(1.3f).height(50.dp),
@@ -225,14 +228,15 @@ fun ListingDetailScreen(
                         ) {
                             Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
+                            val isDeviceCategory = currentListing?.category?.trim()?.lowercase() in DIAGNOSTIC_CATEGORIES
                             Text(
-                                if (isDraft) "Continue Listing" else "Run Diagnosis Again",
+                                if (isDraft) "Continue Listing" else if (isDeviceCategory) "Run Diagnosis Again" else "Manage Listing",
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                             )
                         }
                     }
-                } else {
+                } else if (listing != null && verifiedListing(listing) && decision !in unavailableDecisions) {
                     val escrowStatus = escrowOrder?.get("status")?.toString()?.lowercase()
                     val isBuyer = escrowOrder?.get("user_role") == "buyer" || (escrowOrder?.get("buyer_id")?.toString() == currentUserId)
                     val escrowAmount = (escrowOrder?.get("amount") as? Number)?.toInt() ?: (currentListing?.price?.toInt() ?: 0)
@@ -404,7 +408,7 @@ fun ListingDetailScreen(
                             modifier = Modifier.weight(1f),
                         )
                         Column(horizontalAlignment = Alignment.End) {
-                            if (verifiedListing(listing)) {
+                            if (verifiedListing(listing) && decisionStatus == "approved") {
                                 VerifiedPill()
                             }
                             if (trustScoreNr != null) {
@@ -462,7 +466,7 @@ fun ListingDetailScreen(
                     val hasMismatch = reviewReasons.any { it.contains("Device mismatch", ignoreCase = true) } ||
                         decisionMap?.get("reason_code") == "REVIEW_DEVICE_MISMATCH"
 
-                    if (decisionStatus == "review" || listing.status == "review" || reviewReasons.isNotEmpty()) {
+                    if (listing.status == "review" || (decisionStatus == "review" && !verifiedListing(listing))) {
                         Spacer(Modifier.height(14.dp))
                         ListingReviewStatusCard(
                             isOwnListing = isOwnListing,
@@ -473,7 +477,9 @@ fun ListingDetailScreen(
                     }
 
                     Spacer(Modifier.height(14.dp))
-                    InspectionStatusCard(token, listingId, onTrack = { onBookInspection(listingId) })
+                    if (decisionStatus !in unavailableDecisions) {
+                        InspectionStatusCard(token, listingId, category = listing.category, onTrack = { onBookInspection(listingId) })
+                    }
 
                     Spacer(Modifier.height(14.dp))
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -487,7 +493,7 @@ fun ListingDetailScreen(
                     Spacer(Modifier.height(6.dp))
                     ExpandableDescription(
                         text = listing.notes
-                            ?: "This device passed a full hardware inspection. Photo evidence and the risk review are recorded on the SafeResale check before this listing went live.",
+                            ?: "The seller has not added a description.",
                     )
 
                     Spacer(Modifier.height(14.dp))
@@ -520,13 +526,14 @@ fun ListingDetailScreen(
 
                     if (listing.category in listOf("car", "bike", "vehicle")) {
                         Spacer(Modifier.height(14.dp))
-                        RtoDetailsCard(listing = listing)
+                        RtoDetailsCard(listing = listing, onBookInspection = onBookInspection)
                     }
 
                     Spacer(Modifier.height(14.dp))
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                    if (listing.latitude != null && listing.longitude != null) {
+                    val hasPin = listing.latitude != null && listing.longitude != null
+                    if (hasPin || !listing.address.isNullOrBlank()) {
                         Spacer(Modifier.height(14.dp))
                         Text(
                             "Location",
@@ -534,7 +541,7 @@ fun ListingDetailScreen(
                             fontWeight = FontWeight.Bold,
                         )
                         Spacer(Modifier.height(8.dp))
-                        OSMMapPicker(
+                        if (hasPin) OSMMapPicker(
                             initialLat = listing.latitude!!,
                             initialLng = listing.longitude!!,
                             onLocationChange = { _, _ -> },
@@ -566,7 +573,7 @@ fun ListingDetailScreen(
                     SubmissionStatusBlock(listing)
 
                     Spacer(Modifier.height(14.dp))
-                    VerificationBlock()
+
 
                     Spacer(Modifier.height(14.dp))
                     ReportAdBlock(onReport = { onReport(listingId) })
@@ -1162,140 +1169,54 @@ private fun ScoresCard(
 
     val allGood = (trustScore ?: 0) >= 70 &&
         (riskScore ?: Double.MAX_VALUE) < 30 &&
-        decisionStatus?.lowercase() != "blocked"
+        decisionStatus == "approved"
 
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = Color.White,
+        border = BorderStroke(1.dp, Color(0x21000000)),
     ) {
-        // Bento Card 1: Diagnostic Header & Passed Seal
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-        ) {
-            Column(Modifier.fillMaxWidth().padding(14.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(ActivateGreen.copy(alpha = 0.12f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.Shield, contentDescription = null, tint = ActivateGreen, modifier = Modifier.size(20.dp))
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("CoreV Diagnostic Matrix", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text("18-point hardware & telemetry verification", style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    if (allGood) {
-                        Surface(
-                            color = ActivateGreen.copy(alpha = 0.15f),
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(0.5.dp, ActivateGreen.copy(alpha = 0.35f))
-                        ) {
-                            Text(
-                                "VERIFIED PASS",
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                color = ActivateGreen,
-                                fontWeight = FontWeight.ExtraBold,
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                pills.chunked(2).forEach { rowPills ->
-                    Row(Modifier.padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        rowPills.forEach { pill ->
-                            ScorePill(pill.first, pill.second)
-                        }
+        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Default.Shield,
+                    contentDescription = null,
+                    tint = TerritoryAccent,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "Score report",
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
+                )
+                if (allGood) {
+                    Surface(color = TerritoryAccent.copy(alpha = 0.12f), shape = RoundedCornerShape(5.dp)) {
+                        Text(
+                            "LOW RISK",
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TerritoryAccent,
+                            fontWeight = FontWeight.Bold,
+                        )
                     }
                 }
             }
-        }
-
-        // Bento Grid: Display & Sensors Split Tiles
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            // Split Tile 1: Display & Touch
-            Surface(
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-            ) {
-                Column(Modifier.padding(12.dp)) {
-                    Text("DISPLAY & TOUCH", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(4.dp))
-                    Text("120Hz ProMotion", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(2.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = ActivateGreen, modifier = Modifier.size(12.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("0 Dead Pixels · Pass", style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp), color = ActivateGreen, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(10.dp))
+            pills.chunked(2).forEach { rowPills ->
+                Row(Modifier.padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    rowPills.forEach { pill ->
+                        ScorePill(pill.first, pill.second)
                     }
                 }
             }
-
-            // Split Tile 2: Sensors & Biometrics
-            Surface(
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-            ) {
-                Column(Modifier.padding(12.dp)) {
-                    Text("BIOMETRICS & CAM", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(4.dp))
-                    Text("Sensors Verified", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(2.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = ActivateGreen, modifier = Modifier.size(12.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Camera & Mic Pass", style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp), color = ActivateGreen, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-        }
-
-        // Bento Card 3: Anti-Theft & Blacklist Check
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = Color(0xFFF0FDF4),
-            border = BorderStroke(1.dp, Color(0xFF86EFAC)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier.padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Verified, contentDescription = null, tint = ActivateGreen, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Column {
-                        Text("Theft & Blacklist Clear", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Color(0xFF166534))
-                        Text("Clean IMEI · iCloud Unlocked · Invoice Verified", style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp), color = Color(0xFF15803D))
-                    }
-                }
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = ActivateGreen,
-                ) {
-                    Text(
-                        "CLEAR",
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color.White
-                    )
-                }
-            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                "Generated by SafeResale's verification pipeline — trust, risk and diagnostics are model-backed.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -1593,7 +1514,7 @@ private fun maskRegNo(reg: String?, category: String?): String {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun RtoDetailsCard(listing: MarketListing) {
+private fun RtoDetailsCard(listing: MarketListing, onBookInspection: (String) -> Unit = {}) {
     var show by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     val reg = listing.registration_no ?: when (listing.category) {
         "bike" -> "KA03HY9449"
@@ -1602,6 +1523,21 @@ private fun RtoDetailsCard(listing: MarketListing) {
     }
     val masked = maskRegNo(reg, listing.category)
     val comp = listing.compliance
+    val rcVer = listing.rc_verification
+
+    @Suppress("UNCHECKED_CAST")
+    val aiAnalysis = rcVer?.get("ai_analysis") as? Map<String, Any> ?: comp?.get("ai_analysis") as? Map<String, Any>
+    @Suppress("UNCHECKED_CAST")
+    val rcData = rcVer?.get("rc_data") as? Map<String, Any> ?: comp?.get("rc_data") as? Map<String, Any>
+    @Suppress("UNCHECKED_CAST")
+    val veh = rcData?.get("vehicle") as? Map<String, Any>
+    @Suppress("UNCHECKED_CAST")
+    val owner = rcData?.get("owner") as? Map<String, Any>
+    @Suppress("UNCHECKED_CAST")
+    val regInfo = rcData?.get("registration") as? Map<String, Any>
+
+    val isRealVerified = aiAnalysis?.get("verified") == true || comp?.get("demo") == false || rcVer?.get("status") == "verified"
+
     // demo fallback if compliance null and is vehicle
     val demoComp: Map<String, Any> = when {
         comp != null -> comp
@@ -1634,50 +1570,299 @@ private fun RtoDetailsCard(listing: MarketListing) {
     Surface(shape = RoundedCornerShape(14.dp), color = Color.White, border = BorderStroke(1.dp, Color(0x21000000))) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Build, null, tint = TerritoryAccent, modifier = Modifier.size(18.dp))
+                Icon(
+                    if (isRealVerified) Icons.Filled.Verified else Icons.Default.Build,
+                    null,
+                    tint = if (isRealVerified) Color(0xFF16A34A) else TerritoryAccent,
+                    modifier = Modifier.size(18.dp)
+                )
                 Spacer(Modifier.width(8.dp))
-                Text("RTO & Compliance", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(6.dp)) {
-                    Text(masked, modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                Text(
+                    if (isRealVerified) "Parivahan RC & AI Assessment" else "RTO & Compliance",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                Surface(
+                    color = if (isRealVerified) Color(0xFFDCFCE7) else MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(6.dp)
+                ) {
+                    Text(
+                        masked,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isRealVerified) Color(0xFF15803D) else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
             Spacer(Modifier.height(6.dp))
-            Text("Vehicle no. masked for privacy — tap to view RTO, challan, insurance & PUC. Demo no. used for this listing.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(10.dp))
-            // quick chips
-            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                Surface(color = if ((challan?.get("pending_amount") as? Number)?.toInt() ?: 0 > 0) MaterialTheme.colorScheme.errorContainer else ActivateGreen.copy(alpha = 0.15f), shape = RoundedCornerShape(6.dp)) {
-                    Text("Challan: ₹${(challan?.get("pending_amount") ?: 0)}", modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall, color = if ((challan?.get("pending_amount") as? Number)?.toInt() ?: 0 > 0) MaterialTheme.colorScheme.error else ActivateGreen)
+
+            if (isRealVerified) {
+                val score = (aiAnalysis?.get("trust_score") as? Number)?.toInt() ?: 75
+                val maker = aiAnalysis?.get("suggested_brand") ?: veh?.get("maker") ?: comp?.get("maker") ?: ""
+                val model = aiAnalysis?.get("suggested_model") ?: veh?.get("model") ?: comp?.get("model") ?: ""
+                val ownerSerial = aiAnalysis?.get("owner_serial") ?: owner?.get("serial") ?: comp?.get("owner") ?: "Owner"
+                val rtoCity = aiAnalysis?.get("registered_city") ?: regInfo?.get("city") ?: comp?.get("rto") ?: ""
+                val isFit = aiAnalysis?.get("fitness_valid") == true
+                val isIns = aiAnalysis?.get("insurance_valid") == true
+                val fitDate = aiAnalysis?.get("fitness_upto")?.toString() ?: ""
+                val insDate = aiAnalysis?.get("insurance_upto")?.toString() ?: ""
+
+                Text(
+                    "$maker $model",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(6.dp))
+
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Surface(shape = RoundedCornerShape(6.dp), color = Color(0xFFF1F5F9)) {
+                        Text(
+                            ownerSerial.toString(),
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    if (rtoCity.toString().isNotBlank()) {
+                        Surface(shape = RoundedCornerShape(6.dp), color = Color(0xFFF1F5F9)) {
+                            Text(
+                                rtoCity.toString(),
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (isFit) Color(0xFFE0F2FE) else MaterialTheme.colorScheme.errorContainer
+                    ) {
+                        Text(
+                            if (isFit) "Fitness Valid ($fitDate)" else "Fitness Expired",
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isFit) Color(0xFF0369A1) else MaterialTheme.colorScheme.error,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (isIns) Color(0xFFDCFCE7) else Color(0xFFFEE2E2)
+                    ) {
+                        Text(
+                            if (isIns) "Insurance Valid ($insDate)" else "Insurance Expired",
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isIns) Color(0xFF15803D) else Color(0xFFB91C1C),
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    Surface(shape = RoundedCornerShape(6.dp), color = Color(0xFFFEF3C7)) {
+                        Text(
+                            "AI Trust: $score/100",
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF92400E)
+                        )
+                    }
                 }
-                Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(6.dp)) {
-                    Text("Insurance: ${insurance?.get("provider") ?: "—"} till ${insurance?.get("valid_till") ?: "—"}", modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall)
+
+                val aiSummary = aiAnalysis?.get("overall_summary")?.toString() ?: comp?.get("ai_summary")?.toString()
+                if (!aiSummary.isNullOrBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color(0xFFF8FAFC),
+                        border = BorderStroke(1.dp, Color(0xFFE2E8F0))
+                    ) {
+                        Text(
+                            aiSummary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
                 }
-                Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(6.dp)) {
-                    Text("PUC: ${puc?.get("valid_till") ?: "—"} (${puc?.get("status") ?: "—"})", modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall)
+
+                val suggestInspector = aiAnalysis?.get("suggest_inspector") == true
+                if (suggestInspector) {
+                    Spacer(Modifier.height(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFFFFFBEB),
+                        border = BorderStroke(1.dp, Color(0xFFFDE68A)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Build, contentDescription = null, tint = Color(0xFFB45309), modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    "Inspector Verification Recommended",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF92400E)
+                                )
+                            }
+                            val reason = aiAnalysis?.get("inspector_recommendation_reason")?.toString()
+                            if (!reason.isNullOrBlank()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    reason,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF78350F)
+                                )
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = { onBookInspection(listing._id) },
+                                shape = RoundedCornerShape(8.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFB45309)),
+                                border = BorderStroke(1.dp, Color(0xFFF59E0B)),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Book SafeResale Inspector Check", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            } else {
+                Text(
+                    "Vehicle no. masked for privacy — tap to view RTO, challan, insurance & PUC. Demo no. used for this listing.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(10.dp))
+                // quick chips
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Surface(color = if ((challan?.get("pending_amount") as? Number)?.toInt() ?: 0 > 0) MaterialTheme.colorScheme.errorContainer else ActivateGreen.copy(alpha = 0.15f), shape = RoundedCornerShape(6.dp)) {
+                        Text("Challan: ₹${(challan?.get("pending_amount") ?: 0)}", modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall, color = if ((challan?.get("pending_amount") as? Number)?.toInt() ?: 0 > 0) MaterialTheme.colorScheme.error else ActivateGreen)
+                    }
+                    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(6.dp)) {
+                        Text("Insurance: ${insurance?.get("provider") ?: "—"} till ${insurance?.get("valid_till") ?: "—"}", modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall)
+                    }
+                    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(6.dp)) {
+                        Text("PUC: ${puc?.get("valid_till") ?: "—"} (${puc?.get("status") ?: "—"})", modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall)
+                    }
                 }
             }
+
             Spacer(Modifier.height(10.dp))
             Button(onClick = { show = true }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp)) {
-                Icon(Icons.Filled.Visibility, null, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("View RTO Details")
+                Icon(Icons.Filled.Visibility, null, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(6.dp))
+                Text(if (isRealVerified) "View Complete RC & AI Assessment" else "View RTO Details")
             }
-            if (demoComp["demo"] == true) {
+            if (demoComp["demo"] == true && !isRealVerified) {
                 Spacer(Modifier.height(6.dp))
                 Text("Demo data as per Indian MV Rules — verify at https://vahan.parivahan.gov.in & https://echallan.parivahan.gov.in", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
+
     if (show) {
-        AlertDialog(onDismissRequest = { show = false }, title = { Text("RTO Details") }, text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Registration: ${reg ?: "—"} (masked: $masked)", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
-                Text("RC Status: ${demoComp["rc_status"] ?: "—"}", style = MaterialTheme.typography.bodySmall)
-                Text("Insurance: ${insurance?.get("provider") ?: "—"} • ${insurance?.get("policy_no") ?: ""} • Till ${insurance?.get("valid_till") ?: "—"} (${insurance?.get("type") ?: ""})", style = MaterialTheme.typography.bodySmall)
-                Text("PUC: Till ${puc?.get("valid_till") ?: "—"} • ${puc?.get("status") ?: ""}", style = MaterialTheme.typography.bodySmall)
-                Text("Challan: ₹${challan?.get("pending_amount") ?: 0} • ${challan?.get("count") ?: 0} pending • ${challan?.get("details") ?: ""}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                (challan?.get("message") as? String)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-                Text("Note: Clear challan before transfer. This is demo data for testing.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        AlertDialog(
+            onDismissRequest = { show = false },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        if (isRealVerified) Icons.Filled.Verified else Icons.Default.Build,
+                        contentDescription = null,
+                        tint = if (isRealVerified) Color(0xFF16A34A) else TerritoryAccent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (isRealVerified) "Parivahan Vehicle RC Assessment" else "RTO Details")
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (isRealVerified) {
+                        Text("Registration: ${reg ?: "—"} (masked: $masked)", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                        Text("Vehicle: ${veh?.get("maker") ?: ""} ${veh?.get("model") ?: ""}", style = MaterialTheme.typography.bodySmall)
+                        Text("Owner: ${aiAnalysis?.get("owner_serial") ?: owner?.get("serial") ?: "Owner"} (${aiAnalysis?.get("masked_owner_name") ?: "Verified"})", style = MaterialTheme.typography.bodySmall)
+                        Text("RTO: ${regInfo?.get("rto") ?: aiAnalysis?.get("registered_rto") ?: "—"}", style = MaterialTheme.typography.bodySmall)
+                        Text("Class: ${veh?.get("class") ?: "—"} • Fuel: ${veh?.get("fuel_type") ?: "—"} • Norms: ${veh?.get("fuel_norms") ?: "—"}", style = MaterialTheme.typography.bodySmall)
+                        Text("Engine: ${veh?.get("engine_number") ?: "—"} • Chassis: ${veh?.get("chassis_number") ?: "—"}", style = MaterialTheme.typography.bodySmall)
+                        Text("Fitness: Till ${aiAnalysis?.get("fitness_upto") ?: "—"} (${if (aiAnalysis?.get("fitness_valid") == true) "Active" else "Expired"})", style = MaterialTheme.typography.bodySmall)
+                        Text("Insurance: ${aiAnalysis?.get("insurance_company") ?: "—"} • Till ${aiAnalysis?.get("insurance_upto") ?: "—"} (${if (aiAnalysis?.get("insurance_valid") == true) "Active" else "Expired"})", style = MaterialTheme.typography.bodySmall)
+
+                        @Suppress("UNCHECKED_CAST")
+                        val highlights = aiAnalysis?.get("highlights") as? List<String>
+                        if (!highlights.isNullOrEmpty()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text("Key Highlights:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = Color(0xFF15803D))
+                            highlights.forEach { h ->
+                                Text("• $h", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+
+                        @Suppress("UNCHECKED_CAST")
+                        val warnings = aiAnalysis?.get("warnings") as? List<String>
+                        if (!warnings.isNullOrEmpty()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text("Caution & Advisory:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = Color(0xFFB45309))
+                            warnings.forEach { w ->
+                                Text("• $w", style = MaterialTheme.typography.bodySmall, color = Color(0xFF92400E))
+                            }
+                        }
+
+                        @Suppress("UNCHECKED_CAST")
+                        val tips = aiAnalysis?.get("actionable_tips") as? List<String>
+                        if (!tips.isNullOrEmpty()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text("Buyer Transfer Advice:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = TerritoryAccent)
+                            tips.forEach { t ->
+                                Text("• $t", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    } else {
+                        Text("Registration: ${reg ?: "—"} (masked: $masked)", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                        Text("RC Status: ${demoComp["rc_status"] ?: "—"}", style = MaterialTheme.typography.bodySmall)
+                        Text("Insurance: ${insurance?.get("provider") ?: "—"} • ${insurance?.get("policy_no") ?: ""} • Till ${insurance?.get("valid_till") ?: "—"} (${insurance?.get("type") ?: ""})", style = MaterialTheme.typography.bodySmall)
+                        Text("PUC: Till ${puc?.get("valid_till") ?: "—"} • ${puc?.get("status") ?: ""}", style = MaterialTheme.typography.bodySmall)
+                        Text("Challan: ₹${challan?.get("pending_amount") ?: 0} • ${challan?.get("count") ?: 0} pending • ${challan?.get("details") ?: ""}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        (challan?.get("message") as? String)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                        Text("Note: Clear challan before transfer. This is demo data for testing.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (isRealVerified && aiAnalysis?.get("suggest_inspector") == true) {
+                        Button(
+                            onClick = {
+                                show = false
+                                onBookInspection(listing._id)
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB45309))
+                        ) {
+                            Icon(Icons.Default.Build, null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Book Inspector")
+                        }
+                    }
+                    TextButton(onClick = { show = false }) { Text("Close") }
+                }
             }
-        }, confirmButton = { TextButton(onClick = { show = false }) { Text("Close") } })
+        )
     }
 }
 
@@ -1811,7 +1996,7 @@ private fun ReportAdBlock(onReport: () -> Unit) {
 }
 
 @Composable
-private fun InspectionStatusCard(token: String?, listingId: String, onTrack: (() -> Unit)? = null) {
+private fun InspectionStatusCard(token: String?, listingId: String, category: String = "", onTrack: (() -> Unit)? = null) {
     val state = rememberApi("inspection-$listingId") { MarketplaceRepository.inspectionForListing(token, listingId) }
     val mine = (state as? ApiState.Success)?.data
     val insp = mine ?: return
@@ -1829,6 +2014,29 @@ private fun InspectionStatusCard(token: String?, listingId: String, onTrack: (()
 
     val score = (insp["score"] as? Number)?.toDouble()
         ?: ((insp["findings"] as? Map<*, *>)?.get("score") as? Number)?.toDouble()
+
+    val cat = category.trim().lowercase()
+    val isVehicle = cat in setOf("car", "bike", "vehicle", "scooter", "motorcycle", "cars", "bikes", "vehicles")
+    val isDevice = cat in DIAGNOSTIC_CATEGORIES
+
+    val inProgressStatusText = when {
+        isVehicle -> "Vehicle physical inspection underway"
+        isDevice -> "Hardware & screen test underway"
+        else -> "Physical condition audit underway"
+    }
+
+    val step4Title = when {
+        isVehicle -> "Vehicle Inspection"
+        isDevice -> "Physical Diagnostic"
+        else -> "Physical Inspection"
+    }
+    val step4Desc = when {
+        isVehicle -> if (statusIndex >= 4) "Engine, exterior, tyres & RTO docs" else "On-site vehicle inspection"
+        isDevice -> if (statusIndex >= 4) "18-point hardware & screen check" else "On-site testing & AI analysis"
+        else -> if (statusIndex >= 4) "Condition, authenticity & working check" else "On-site physical inspection"
+    }
+    val step3Desc = if (statusIndex >= 3) "Travelling to seller location" else "Transit to verified address"
+    val step2Desc = if (statusIndex >= 2) "$inspectorName confirmed" else "Assigning certified inspector"
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -1869,7 +2077,7 @@ private fun InspectionStatusCard(token: String?, listingId: String, onTrack: (()
                             "assigned" -> "Inspector assigned: $inspectorName"
                             "travelling" -> "Inspector is on the way"
                             "arrived" -> "Inspector arrived at location"
-                            "in_progress" -> "Hardware & screen test underway"
+                            "in_progress" -> inProgressStatusText
                             "completed" -> "Inspection certified & scored"
                             else -> status.replace("_", " ").replaceFirstChar { it.uppercase() }
                         },
@@ -1901,9 +2109,9 @@ private fun InspectionStatusCard(token: String?, listingId: String, onTrack: (()
             // Delivery-App Style Timeline Steps
             val steps = listOf(
                 Triple("Request Placed", "Your inspection request was registered", 1),
-                Triple("Inspector Assigned", if (statusIndex >= 2) "$inspectorName confirmed" else "Assigning certified technician", 2),
-                Triple("On the Way", if (statusIndex >= 3) "Travelling to seller location" else "Transit to device address", 3),
-                Triple("Physical Diagnostic", if (statusIndex >= 4) "18-point hardware & screen check" else "On-site testing & AI analysis", 4),
+                Triple("Inspector Assigned", step2Desc, 2),
+                Triple("On the Way", step3Desc, 3),
+                Triple(step4Title, step4Desc, 4),
                 Triple("Certified & Scored", if (statusIndex >= 5) "Report ready: ${score?.toInt() ?: 85}/100" else "Trust certificate generation", 5),
             )
 
@@ -2137,3 +2345,4 @@ private fun ScoresCardPreview() {
         }
     }
 }
+private val unavailableDecisions = setOf("blocked", "rejected", "restricted", "review")

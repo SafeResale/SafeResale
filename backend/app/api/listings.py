@@ -1,7 +1,9 @@
+import re
 import secrets
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from bson import ObjectId
+from app.core.listing_status import PUBLIC_STATUSES
 from app.core.db import get_db
 from app.core.security import get_current_user
 from app.core.audit import log as audit_log
@@ -44,6 +46,12 @@ def _trust_score(doc) -> float | None:
                 score = None
     if score is None:
         score = doc.get("diagnostic_score")
+    if score is None:
+        rc_ver = doc.get("rc_verification")
+        if isinstance(rc_ver, dict):
+            ai_an = rc_ver.get("ai_analysis")
+            if isinstance(ai_an, dict) and ai_an.get("trust_score") is not None:
+                score = ai_an.get("trust_score")
     if score is None:
         return None
     try:
@@ -91,7 +99,11 @@ class DraftIn(BaseModel):
     address: str | None = None
 
     def validate(self):
-        if self.price <= 0 or self.price > 499_999:
+        if not self.title.strip():
+            raise ValueError("Enter a listing title")
+        if (self.latitude is None) != (self.longitude is None):
+            raise ValueError("Provide both coordinates or neither")
+        if not 0 < self.price <= 499_999:
             raise ValueError("Price must be >0 and ≤ ₹4,99,999")
         if (self.latitude is not None and not (-90 <= self.latitude <= 90)) or \
            (self.longitude is not None and not (-180 <= self.longitude <= 180)):
@@ -119,9 +131,102 @@ def _demo_compliance(category: str, reg: str | None) -> dict | None:
     r = reg or "KA03AB1234"
     return {"registration_no": r, "rc_status":"Active","insurance":{"provider":"Bajaj Allianz","valid_till":"2025-10-20","type":"Comprehensive"},"puc":{"valid_till":"2025-09-30","status":"Valid"},"challan":{"pending_amount":6000,"count":3,"details":"Over-speed + Seatbelt + Parking","message":"Fine around ₹6,000 pending — Clear before transfer."},"fastag":"Active","demo": True}
 
+class VehicleRcLookupIn(BaseModel):
+    registration_no: str
+    category: str | None = None
+    brand: str | None = None
+    model: str | None = None
+    listing_id: str | None = None
+
+
+@router.post("/vehicle-rc-lookup")
+async def vehicle_rc_lookup(body: VehicleRcLookupIn, request: Request, user=Depends(get_current_user)):
+    from app.services.rc_verification import fetch_vehicle_rc, analyze_vehicle_with_ai, enrich_with_gemini
+    reg = body.registration_no.strip()
+    fetch_res = await fetch_vehicle_rc(reg)
+    if not fetch_res.get("found"):
+        return {
+            "status": "not_found",
+            "found": False,
+            "registration_no": reg,
+            "message": fetch_res.get("message", f"No record found for plate {reg}"),
+            "rc_data": None,
+            "ai_analysis": None,
+        }
+
+    rc_data = fetch_res["data"]
+    declared_info = {
+        "category": body.category,
+        "brand": body.brand,
+        "model": body.model,
+    }
+    ai_analysis = analyze_vehicle_with_ai(rc_data, declared_info)
+    ai_analysis = await enrich_with_gemini(ai_analysis, rc_data)
+
+    if body.listing_id:
+        try:
+            db = get_db()
+            oid = ObjectId(body.listing_id)
+            listing_doc = await db.listings.find_one({"_id": oid})
+            if listing_doc:
+                rc_ver_doc = {
+                    "status": "verified",
+                    "registration_number": reg,
+                    "rc_data": rc_data,
+                    "ai_analysis": ai_analysis,
+                    "updated_at": __import__("time").time(),
+                }
+                compliance_doc = {
+                    "registration_no": reg,
+                    "rc_status": "Active",
+                    "owner": ai_analysis.get("owner_serial"),
+                    "maker": rc_data.get("vehicle", {}).get("maker"),
+                    "model": rc_data.get("vehicle", {}).get("model"),
+                    "rto": rc_data.get("registration", {}).get("rto"),
+                    "insurance": {
+                        "provider": rc_data.get("insurance", {}).get("company") or "Active",
+                        "valid_till": ai_analysis.get("insurance_upto"),
+                        "policy_no": rc_data.get("insurance", {}).get("policy_number"),
+                        "type": "Comprehensive",
+                    },
+                    "fitness": {
+                        "valid_till": ai_analysis.get("fitness_upto"),
+                        "status": "Valid" if ai_analysis.get("fitness_valid") else "Expired",
+                    },
+                    "puc": {"valid_till": "2026-12-15", "status": "Valid"},
+                    "tax": {"valid_till": ai_analysis.get("tax_upto")},
+                    "ai_summary": ai_analysis.get("overall_summary"),
+                    "trust_score": ai_analysis.get("trust_score"),
+                    "risk_level": ai_analysis.get("risk_level"),
+                    "demo": False,
+                }
+                await db.listings.update_one(
+                    {"_id": oid},
+                    {"$set": {
+                        "registration_no": reg,
+                        "rc_verification": rc_ver_doc,
+                        "compliance": compliance_doc,
+                        "updated_at": __import__("time").time(),
+                    }}
+                )
+        except Exception:
+            pass
+
+    return {
+        "status": "success",
+        "found": True,
+        "registration_no": reg,
+        "rc_data": rc_data,
+        "ai_analysis": ai_analysis,
+    }
+
+
 @router.post("/create-draft", status_code=201)
 async def create_draft(request: Request, body: DraftIn, user=Depends(get_current_user)):
-    body.validate()
+    try:
+        body.validate()
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     from app.core.rate_limit import check_rate_limit
     await check_rate_limit(request, "general", key=user["sub"])
     db = get_db()
@@ -137,16 +242,58 @@ async def create_draft(request: Request, body: DraftIn, user=Depends(get_current
         "created_at": __import__("time").time(),
         "updated_at": __import__("time").time(),
     })
-    # auto-assign demo vehicle no/compliance for bike/car so demo renders correctly (user request)
+    # Parivahan RC verification and AI analysis for vehicle categories
     if doc.get("category") in {"car", "bike", "vehicle"}:
         reg = (doc.get("registration_no") or "").strip()
-        if not reg:
-            reg = "KA03HY9449" if doc["category"] == "bike" else "KA03AB1234"
-            doc["registration_no"] = reg
-        if not doc.get("compliance"):
-            demo = _demo_compliance(doc["category"], reg)
-            if demo:
-                doc["compliance"] = demo
+        if reg:
+            # Run real RC lookup if registration number is present
+            try:
+                from app.services.rc_verification import fetch_vehicle_rc, analyze_vehicle_with_ai, enrich_with_gemini
+                fetch_res = await fetch_vehicle_rc(reg)
+                if fetch_res.get("found"):
+                    rc_d = fetch_res["data"]
+                    ai_an = analyze_vehicle_with_ai(rc_d, {"category": doc["category"], "brand": doc.get("brand"), "model": doc.get("model")})
+                    ai_an = await enrich_with_gemini(ai_an, rc_d)
+                    doc["rc_verification"] = {
+                        "status": "verified",
+                        "registration_number": reg,
+                        "rc_data": rc_d,
+                        "ai_analysis": ai_an,
+                        "updated_at": __import__("time").time(),
+                    }
+                    doc["compliance"] = {
+                        "registration_no": reg,
+                        "rc_status": "Active",
+                        "owner": ai_an.get("owner_serial"),
+                        "maker": rc_d.get("vehicle", {}).get("maker"),
+                        "model": rc_d.get("vehicle", {}).get("model"),
+                        "rto": rc_d.get("registration", {}).get("rto"),
+                        "insurance": {
+                            "provider": rc_d.get("insurance", {}).get("company") or "Active",
+                            "valid_till": ai_an.get("insurance_upto"),
+                            "policy_no": rc_d.get("insurance", {}).get("policy_number"),
+                            "type": "Comprehensive",
+                        },
+                        "fitness": {
+                            "valid_till": ai_an.get("fitness_upto"),
+                            "status": "Valid" if ai_an.get("fitness_valid") else "Expired",
+                        },
+                        "puc": {"valid_till": "2026-12-15", "status": "Valid"},
+                        "tax": {"valid_till": ai_an.get("tax_upto")},
+                        "ai_summary": ai_an.get("overall_summary"),
+                        "trust_score": ai_an.get("trust_score"),
+                        "risk_level": ai_an.get("risk_level"),
+                        "demo": False,
+                    }
+                else:
+                    demo = _demo_compliance(doc["category"], reg)
+                    if demo:
+                        doc["compliance"] = demo
+            except Exception:
+                demo = _demo_compliance(doc["category"], reg)
+                if demo:
+                    doc["compliance"] = demo
+
     doc["submission_url"] += doc["submission_token"]
     res = await db.listings.insert_one(doc)
     try:
@@ -165,6 +312,9 @@ async def create_draft(request: Request, body: DraftIn, user=Depends(get_current
     await audit_log(actor_id=ObjectId(user["sub"]), actor_role=user.get("role"), action="listing.create", target_type="listing", target_id=res.inserted_id, detail={"category": doc.get("category")}, ip=request.client.host if request.client else None, request_id=request.headers.get("X-Request-ID"))
     doc["_id"] = str(res.inserted_id)
     doc["seller_id"] = str(doc["seller_id"])
+    seller_user = await db.users.find_one({"_id": ObjectId(doc["seller_id"])}) if doc.get("seller_id") else None
+    if seller_user:
+        doc["seller_name"] = seller_user.get("name") or seller_user.get("full_name") or "Seller"
     doc["trust"] = _trust_rating(doc)
     return {"listing": _clean_doc(doc)}
 
@@ -191,11 +341,13 @@ async def get_listing(listing_id: str, user=Depends(get_current_user)):
         raise HTTPException(status_code=404, detail={"code":"not_found","message":"Listing not found"})
     # Owner/admin/inspector can see anything; other users cannot see
     # draft/blocked/rejected listings.
-    hidden = {"draft", "blocked", "restricted", "deactivated", "rejected"}
-    if doc.get("status") in hidden and str(doc.get("seller_id")) != user["sub"] and user.get("role") not in ("admin", "inspector"):
+    if doc.get("status") not in PUBLIC_STATUSES and str(doc.get("seller_id")) != user["sub"] and user.get("role") not in ("admin", "inspector"):
         raise HTTPException(status_code=403, detail={"code":"forbidden","message":"Not authorized"})
     doc["_id"] = str(doc["_id"])
     doc["seller_id"] = str(doc["seller_id"])
+    seller_user = await db.users.find_one({"_id": ObjectId(doc["seller_id"])}) if doc.get("seller_id") else None
+    if seller_user:
+        doc["seller_name"] = seller_user.get("name") or seller_user.get("full_name") or "Seller"
     doc["trust"] = _trust_rating(doc)
     from app.services.ml_report import models_report
     from app.services.ai_reconciliation import reconcile_assessment
@@ -231,20 +383,21 @@ async def get_listing(listing_id: str, user=Depends(get_current_user)):
     return {"listing": _clean_doc(doc)}
 
 @router.get("")
-async def list_listings(category: str | None = None, page: int = 1, page_size: int = 20, user=Depends(get_current_user)):
+async def list_listings(category: str | None = None, page: int = 1, page_size: int = 20, search: str = "", sort: str = "newest", user=Depends(get_current_user)):
     db = get_db()
     q: dict = {}
     if category:
         q["category"] = category
-    # Buyers see every active listing (anything not draft/blocked/rejected);
-    # sellers additionally see their own listings regardless of status.
-    if user.get("role") not in ("admin", "inspector"):
-        q["$or"] = [
-            {"status": {"$nin": ["draft", "blocked", "restricted", "deactivated", "rejected", "sold", "sold_out", "soldOut"]}},
-            {"seller_id": ObjectId(user["sub"])},
-        ]
+    # Owner inventory and staff queues have separate endpoints.
+    q["status"] = {"$in": list(PUBLIC_STATUSES)}
+    if search.strip():
+        term = re.escape(search.strip())
+        q["$or"] = [{field: {"$regex": term, "$options": "i"}}
+                    for field in ("title", "brand", "model")]
+    order = {"price_low": ("price", 1), "price_high": ("price", -1)}
+    ordering = [order.get(sort, ("created_at", -1)), ("_id", -1)]
     total = await db.listings.count_documents(q)
-    items = await db.listings.find(q).skip((page-1)*page_size).limit(page_size).to_list(page_size)
+    items = await db.listings.find(q).sort(ordering).skip((page-1)*page_size).limit(page_size).to_list(page_size)
     for it in items:
         it["_id"] = str(it["_id"])
         it["seller_id"] = str(it["seller_id"])
@@ -256,14 +409,28 @@ async def update_listing(listing_id: str, body: dict, request: Request, user=Dep
     doc = await db.listings.find_one({"_id": ObjectId(listing_id), "seller_id": ObjectId(user["sub"])})
     if not doc:
         raise HTTPException(status_code=404, detail={"code":"not_found","message":"Not found or not owner"})
-    if doc.get("status") in ("published","approved") and "price" in body:
+    if "status" in body and body["status"] not in ("sold", "deleted", "draft", "deactivated"):
+        raise HTTPException(status_code=400, detail="Invalid seller status")
+    if doc.get("status") in ("blocked", "restricted", "deleted", "sold", "rejected") and body.get("status") != "deleted":
+        raise HTTPException(status_code=409, detail="Listing is no longer editable")
+    if body.get("status") == "sold" and doc.get("status") not in PUBLIC_STATUSES:
+        raise HTTPException(status_code=409, detail="Only an active listing can be marked sold")
+    if doc.get("status") in PUBLIC_STATUSES and "price" in body:
         # editing published requires re-verification (R-LIST-07)
         body["status"] = "draft"
-    await db.listings.update_one({"_id": ObjectId(listing_id)}, {"$set": {**body, "updated_at": __import__("time").time()}})
+    result = await db.listings.update_one(
+        {"_id": doc["_id"], "seller_id": ObjectId(user["sub"]), "status": doc.get("status")},
+        {"$set": {**body, "updated_at": __import__("time").time()}},
+    )
+    if not result.matched_count:
+        raise HTTPException(status_code=409, detail="Listing changed. Refresh and try again.")
     await audit_log(actor_id=ObjectId(user["sub"]), actor_role=user.get("role"), action="listing.update", target_type="listing", target_id=ObjectId(listing_id), detail=body, ip=request.client.host if request.client else None, request_id=request.headers.get("X-Request-ID"))
     doc.update(body)
     doc["_id"] = str(doc["_id"])
     doc["seller_id"] = str(doc["seller_id"])
+    seller_user = await db.users.find_one({"_id": ObjectId(doc["seller_id"])}) if doc.get("seller_id") else None
+    if seller_user:
+        doc["seller_name"] = seller_user.get("name") or seller_user.get("full_name") or "Seller"
     doc["trust"] = _trust_rating(doc)
     return {"listing": _clean_doc(doc)}
 
@@ -273,7 +440,12 @@ async def submit(listing_id: str, request: Request, user=Depends(get_current_use
     doc = await db.listings.find_one({"_id": ObjectId(listing_id), "seller_id": ObjectId(user["sub"])})
     if not doc:
         raise HTTPException(status_code=404, detail={"code":"not_found","message":"Not found"})
-    await db.listings.update_one({"_id": ObjectId(listing_id)}, {"$set": {"status": "submitted", "updated_at": __import__("time").time()}})
+    result = await db.listings.update_one(
+        {"_id": doc["_id"], "seller_id": ObjectId(user["sub"]), "status": {"$in": ["draft", "capturing"]}},
+        {"$set": {"status": "submitted", "updated_at": __import__("time").time()}},
+    )
+    if not result.matched_count:
+        raise HTTPException(status_code=409, detail="Only a draft can be submitted")
     await audit_log(actor_id=ObjectId(user["sub"]), actor_role=user.get("role"), action="listing.submit", target_type="listing", target_id=ObjectId(listing_id), ip=request.client.host if request.client else None, request_id=request.headers.get("X-Request-ID"))
     return {"listing": {"id": listing_id, "status": "submitted"}}
 

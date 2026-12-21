@@ -4,6 +4,10 @@
     "heroui-react": {
       "type": "local",
       "command": ["npx", "-y", "@heroui/react-mcp@latest"]
+    },
+    "eraser": {
+      "type": "remote",
+      "url": "https://app.eraser.io/api/mcp"
     }
   }
 }

@@ -1,0 +1,106 @@
+﻿import asyncio
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from bson import ObjectId
+from fastapi import HTTPException
+
+from app.api import listings
+
+
+@pytest.fixture
+def inventory(monkeypatch):
+    db = MagicMock()
+    monkeypatch.setattr(listings, "get_db", lambda: db)
+    db.listings.count_documents = AsyncMock(return_value=0)
+    cursor = db.listings.find.return_value.sort.return_value
+    cursor.skip.return_value.limit.return_value.to_list = AsyncMock(return_value=[])
+    return db.listings
+
+
+@pytest.mark.parametrize("role", ["seller", "buyer", "admin", "inspector"])
+def test_marketplace_has_no_owner_or_role_exception(inventory, role):
+    user = {"sub": str(ObjectId()), "role": role}
+    asyncio.run(listings.list_listings(category="phone", user=user))
+    query = {"category": "phone", "status": {"$in": ["approved", "published"]}}
+    inventory.count_documents.assert_awaited_once_with(query)
+    inventory.find.assert_called_once_with(query)
+
+
+def test_literal_search_and_sort_before_paging(inventory):
+    asyncio.run(listings.list_listings(search="a+", sort="price_low", user={}))
+    query = inventory.find.call_args.args[0]
+    assert query["$or"] == [{field: {"$regex": r"a\+", "$options": "i"}}
+                            for field in ("title", "brand", "model")]
+    inventory.find.return_value.sort.assert_called_once_with([("price", 1), ("_id", -1)])
+
+
+@pytest.mark.parametrize("status", ["blocked", "review", "deleted", "sold", "draft", None])
+def test_unavailable_direct_link(inventory, status):
+    inventory.find_one = AsyncMock(return_value={"status": status, "seller_id": ObjectId()})
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(listings.get_listing(str(ObjectId()), user={"sub": str(ObjectId())}))
+    assert exc.value.status_code == 403
+
+
+@pytest.mark.parametrize("status", ["approved", "published"])
+def test_seller_cannot_self_approve(inventory, status):
+    inventory.find_one = AsyncMock(return_value={"status": "blocked"})
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(listings.update_listing(str(ObjectId()), {"status": status}, None,
+                                            user={"sub": str(ObjectId())}))
+    assert exc.value.status_code == 400
+    inventory.update_one.assert_not_called()
+
+
+@pytest.mark.parametrize("fields", [
+    {"latitude": 10}, {"longitude": 20}, {"latitude": 91, "longitude": 100},
+    {"price": 0}, {"title": "  "},
+])
+def test_invalid_draft_returns_validation_error(fields):
+    data = {"title": "Phone", "category": "mobile", "price": 100, **fields}
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(listings.create_draft(None, listings.DraftIn(**data), user={}))
+    assert exc.value.status_code == 422
+
+
+def test_text_only_meetup_has_no_default_pin():
+    draft = listings.DraftIn(title="Phone", category="mobile", price=100, address="Central station")
+    draft.validate()
+    assert draft.latitude is None and draft.longitude is None
+
+
+@pytest.mark.parametrize("status", ["blocked", "sold", "review", "deleted", "draft"])
+def test_checkout_requires_active_listing(monkeypatch, status):
+    from app.api import escrow
+    db = MagicMock()
+    db.listings.find_one = AsyncMock(return_value={"status": status})
+    monkeypatch.setattr(escrow, "get_db", lambda: db)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(escrow.create_order(escrow.CreateEscrowIn(listing_id=str(ObjectId())), user={}))
+    assert exc.value.status_code == 409
+
+
+@pytest.mark.parametrize("offer", [None, 90])
+def test_no_new_chat_or_offer_for_blocked_item(monkeypatch, offer):
+    from app.api import chat
+    db = MagicMock()
+    db.listings.find_one = AsyncMock(return_value={"status": "blocked", "seller_id": ObjectId()})
+    db.chat_blocks.find_one = AsyncMock(return_value=None)
+    db.chat_threads.find_one = AsyncMock(return_value={"_id": ObjectId()} if offer else None)
+    monkeypatch.setattr(chat, "get_db", lambda: db)
+    monkeypatch.setattr(chat, "_ensure_indexes", AsyncMock())
+    monkeypatch.setattr("app.core.rate_limit.check_rate_limit", AsyncMock())
+    body = chat.SendIn(message="Available?", offer_price=offer)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(chat.send_message(str(ObjectId()), body, None, user={"sub": str(ObjectId())}))
+    assert exc.value.status_code == 409
+
+
+def test_submit_checks_current_status_atomically(inventory):
+    inventory.find_one = AsyncMock(return_value={"_id": ObjectId(), "status": "draft"})
+    inventory.update_one = AsyncMock(return_value=MagicMock(matched_count=0))
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(listings.submit(str(ObjectId()), None, user={"sub": str(ObjectId())}))
+    assert exc.value.status_code == 409
+    assert inventory.update_one.call_args.args[0]["status"] == {"$in": ["draft", "capturing"]}

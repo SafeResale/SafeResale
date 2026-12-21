@@ -127,7 +127,6 @@ fun SellerKycScreen(
                 1 -> KycIntroStep(
                     onContinue = { step = 2 },
                     onSkip = {
-                        TokenStore.setKycDone(ctx)
                         onDone()
                     },
                 )
@@ -160,7 +159,8 @@ fun SellerKycScreen(
                                 try {
                                     val idHash = sha256Hex(idNumber)
                                     val verifiedName = fullName.trim()
-                                    if (token != null) {
+                                    checkNotNull(token) { "Please sign in again" }
+                                    run {
                                         ApiClient.service.submitKyc(
                                             KycReq(
                                                 full_name = verifiedName,
@@ -178,9 +178,7 @@ fun SellerKycScreen(
                                     TokenStore.setKycDone(ctx, verifiedName)
                                     step = 3
                                 } catch (e: Exception) {
-                                    snack.showSnackbar("Verified locally, backend sync: ${e.message ?: "saved"}")
-                                    TokenStore.setKycDone(ctx, fullName.trim())
-                                    step = 3
+                                    otpError = "Could not save verification. Check your connection and retry."
                                 }
                             } else if (otp == "654321") {
                                 otpError = "Couldn't verify: details mismatch"

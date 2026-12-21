@@ -242,7 +242,7 @@ export default function InspectionsPage() {
           <ClipboardCheck className="mx-auto h-12 w-12 text-muted-foreground/60 mb-3" />
           <h3 className="font-semibold text-lg">No inspection requests found</h3>
           <p className="text-sm text-muted-foreground mt-1">
-            {searchQuery ? "No matches found for your search query." : "When buyers request on-site device inspections, they will appear here."}
+            {searchQuery ? "No matches found for your search query." : "When buyers request on-site inspections, they will appear here."}
           </p>
         </Card>
       ) : (
@@ -328,14 +328,14 @@ export default function InspectionsPage() {
                         <span className="font-mono">{digitsOnly(item.seller.phone)}</span>
                       </div>
                     )}
-                    {item.listing?.address && (
-                      <div className="flex items-start justify-between text-xs pt-1 border-t border-border/30">
-                        <span className="text-muted-foreground flex items-center gap-1 shrink-0">
-                          <MapPin className="h-3.5 w-3.5" /> Location:
-                        </span>
-                        <span className="text-right truncate ml-2 max-w-[180px]">{item.listing.address}</span>
-                      </div>
-                    )}
+                    <div className="flex items-start justify-between text-xs pt-1 border-t border-border/30">
+                      <span className="text-muted-foreground flex items-center gap-1 shrink-0">
+                        <MapPin className="h-3.5 w-3.5 text-red-500" /> Location:
+                      </span>
+                      <span className="text-right truncate ml-2 max-w-[190px] font-medium" title={item.listing?.address || "On-site / Call Seller"}>
+                        {item.listing?.address || (item.listing?.latitude ? `${item.listing.latitude.toFixed(4)}, ${item.listing.longitude.toFixed(4)}` : "On-site (Call Seller)")}
+                      </span>
+                    </div>
                   </div>
 
                   {item.note && (

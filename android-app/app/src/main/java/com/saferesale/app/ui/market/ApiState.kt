@@ -13,8 +13,11 @@ sealed interface ApiState<out T> {
 @Composable
 fun <T> rememberApi(key: Any?, block: suspend () -> T): ApiState<T> {
     val state by produceState<ApiState<T>>(initialValue = ApiState.Loading, key) {
+        value = ApiState.Loading
         value = try {
             ApiState.Success(block())
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             ApiState.Error(e.message ?: "Network error")
         }

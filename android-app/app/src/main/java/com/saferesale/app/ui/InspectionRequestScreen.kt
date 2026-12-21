@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.saferesale.app.data.marketplace.MarketplaceRepository
+import com.saferesale.app.DIAGNOSTIC_CATEGORIES
 import com.saferesale.app.domain.model.MarketListing
 import com.saferesale.app.ui.market.ApiState
 import com.saferesale.app.ui.market.formatPrice
@@ -239,6 +240,40 @@ private fun LiveInspectionTrackerView(
 
     val findings = inspection["findings"] as? Map<*, *>
 
+    val cat = listing.category.trim().lowercase()
+    val isVehicle = cat in setOf("car", "bike", "vehicle", "scooter", "motorcycle", "cars", "bikes", "vehicles")
+    val isDevice = cat in DIAGNOSTIC_CATEGORIES
+
+    val inProgressTitle = when {
+        isVehicle -> "Vehicle Inspection Underway"
+        isDevice -> "Hardware Diagnostic Underway"
+        else -> "Physical Inspection Underway"
+    }
+
+    val inProgressSubtitle = when {
+        isVehicle -> "Conducting vehicle mechanical, body & document audit."
+        isDevice -> "Conducting on-site hardware & screen tests."
+        else -> "Conducting on-site physical inspection & condition check."
+    }
+
+    val inspectorRole = when {
+        isVehicle -> "Certified Vehicle Inspector"
+        isDevice -> "Certified Hardware Technician"
+        else -> "Certified Field Inspector"
+    }
+
+    val step4Title = when {
+        isVehicle -> "Vehicle Inspection"
+        isDevice -> "Physical Diagnostic"
+        else -> "Physical Inspection"
+    }
+
+    val step4Desc = when {
+        isVehicle -> if (statusIndex >= 4) "Engine, exterior, tyres & RTO verification" else "On-site vehicle mechanical check"
+        isDevice -> if (statusIndex >= 4) "18-point hardware check" else "On-site hardware testing"
+        else -> if (statusIndex >= 4) "Physical condition & authenticity verification" else "On-site physical inspection"
+    }
+
     // Live Status Banner
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -276,7 +311,7 @@ private fun LiveInspectionTrackerView(
                             "assigned" -> "Inspector Assigned"
                             "travelling" -> "Inspector On the Way"
                             "arrived" -> "Inspector Arrived at Location"
-                            "in_progress" -> "Hardware Diagnostic Underway"
+                            "in_progress" -> inProgressTitle
                             "completed" -> "Inspection Certified & Scored"
                             else -> status.replaceFirstChar { it.uppercase() }
                         },
@@ -288,9 +323,9 @@ private fun LiveInspectionTrackerView(
                         when (status) {
                             "requested" -> "Dispatched to nearby certified inspectors."
                             "assigned" -> "$inspectorName is reviewing location details."
-                            "travelling" -> "Travelling to inspect the physical device."
-                            "arrived" -> "Meeting seller to inspect hardware."
-                            "in_progress" -> "Testing screen, battery, cameras, and biometrics."
+                            "travelling" -> "Travelling to inspect the physical item."
+                            "arrived" -> "Meeting seller at the on-site location."
+                            "in_progress" -> inProgressSubtitle
                             "completed" -> "AI Quality rating computed and verified."
                             else -> "Status: $status"
                         },
@@ -322,8 +357,8 @@ private fun LiveInspectionTrackerView(
             val steps = listOf(
                 Triple("Request Placed", "Buyer requested on-site inspection", 1),
                 Triple("Inspector Assigned", if (statusIndex >= 2) "$inspectorName confirmed" else "Waiting for inspector pickup", 2),
-                Triple("On the Way", if (statusIndex >= 3) "En route to seller's location" else "Transit to device address", 3),
-                Triple("Physical Diagnostic", if (statusIndex >= 4) "18-point hardware check" else "On-site hardware testing", 4),
+                Triple("On the Way", if (statusIndex >= 3) "En route to seller's location" else "Transit to verified address", 3),
+                Triple(step4Title, step4Desc, 4),
                 Triple("Certified & Scored", if (statusIndex >= 5) "AI Quality Score: ${score?.toInt() ?: 85}/100" else "Trust certificate generation", 5),
             )
 
@@ -447,7 +482,7 @@ private fun LiveInspectionTrackerView(
                         )
                     }
                     Text(
-                        "Certified Hardware Technician",
+                        inspectorRole,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -548,7 +583,7 @@ private fun BookingFormView(
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                "A certified inspector visits the device in person (screen, battery, cameras, chassis). Track their arrival live like a delivery app. You only pay after reviewing the official AI report.",
+                "A certified inspector visits the item in person to verify physical condition, mechanics, and documentation. Track their arrival live like a delivery app. You only pay after reviewing the official AI report.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

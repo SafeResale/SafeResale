@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from pydantic import BaseModel
 from pymongo.errors import DuplicateKeyError
 
+from app.core.listing_status import PUBLIC_STATUSES
 from app.core.db import get_db
 from app.core.security import get_current_user
 
@@ -128,6 +129,8 @@ async def send_message(listing_id: str, body: SendIn, request: Request, user=Dep
     # Find or create thread
     filt = {"listing_id": lid, "buyer_id": buyer_id}
     thread = await db.chat_threads.find_one(filt)
+    if listing.get("status") not in PUBLIC_STATUSES and (thread is None or body.offer_price is not None):
+        raise HTTPException(status_code=409, detail={"code": "unavailable", "message": "Listing no longer available"})
     is_new = thread is None
     if thread is None:
         doc = {
@@ -161,6 +164,7 @@ async def send_message(listing_id: str, body: SendIn, request: Request, user=Dep
         "sender_id": sender_id,
         "message": msg,
         "offer_price": body.offer_price,
+        "offer_status": "pending" if body.offer_price is not None else None,
         "created_at": now,
         "type": "offer" if body.offer_price is not None else "text",
         "read": False,
@@ -213,6 +217,175 @@ async def send_message(listing_id: str, body: SendIn, request: Request, user=Dep
             "type": mdoc["type"],
         },
         "thread_id": str(thread_id),
+    }
+
+
+# ── POST /chat/messages/{message_id}/accept-offer ───────────────────
+
+@router.post("/messages/{message_id}/accept-offer")
+async def accept_offer(message_id: str, request: Request, user=Depends(get_current_user)):
+    db = get_db()
+    await _ensure_indexes(db)
+    mid = _oid(message_id)
+    msg = await db.chat_messages.find_one({"_id": mid})
+    if not msg:
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Message not found"})
+
+    if msg.get("type") != "offer" or msg.get("offer_price") is None:
+        raise HTTPException(status_code=400, detail={"code": "not_an_offer", "message": "Message is not an offer"})
+
+    thread = await db.chat_threads.find_one({"_id": msg["thread_id"]})
+    if not thread:
+        raise HTTPException(status_code=404, detail={"code": "thread_not_found", "message": "Thread not found"})
+
+    seller_id = thread.get("seller_id")
+    if str(seller_id) != user["sub"]:
+        raise HTTPException(status_code=403, detail={"code": "forbidden", "message": "Only the seller can accept offers"})
+
+    if msg.get("offer_status") == "accepted":
+        return {
+            "success": True,
+            "message_id": message_id,
+            "offer_status": "accepted",
+            "accepted_offer_price": float(msg["offer_price"]),
+            "message": "Offer already accepted",
+        }
+
+    if msg.get("offer_status") == "rejected":
+        raise HTTPException(status_code=400, detail={"code": "already_rejected", "message": "Offer was already rejected"})
+
+    now = time.time()
+    offer_price = float(msg["offer_price"])
+    buyer_id = msg["sender_id"]
+
+    # Mark this offer as accepted
+    await db.chat_messages.update_one(
+        {"_id": mid},
+        {"$set": {"offer_status": "accepted", "resolved_at": now}}
+    )
+
+    # Mark other pending offers in this thread as superseded
+    await db.chat_messages.update_many(
+        {"thread_id": thread["_id"], "type": "offer", "_id": {"$ne": mid}, "offer_status": "pending"},
+        {"$set": {"offer_status": "superseded", "resolved_at": now}}
+    )
+
+    # Update thread with accepted offer price and status
+    await db.chat_threads.update_one(
+        {"_id": thread["_id"]},
+        {"$set": {
+            "accepted_offer_price": offer_price,
+            "accepted_buyer_id": buyer_id,
+            "offer_status": "accepted",
+            "agreed_price": offer_price,
+            "updated_at": now,
+        }}
+    )
+
+    # Post system notification message into chat thread
+    notice_text = f"Offer Accepted: Agreed price is ₹{int(offer_price)}. Proceed to payment with SafePay to reserve the item."
+    await db.chat_messages.insert_one({
+        "thread_id": thread["_id"],
+        "listing_id": msg["listing_id"],
+        "sender_id": _oid(user["sub"]),
+        "message": notice_text,
+        "type": "system",
+        "created_at": now,
+        "read": False,
+    })
+    await db.chat_threads.update_one(
+        {"_id": thread["_id"]},
+        {"$set": {"last_message": notice_text, "last_message_at": now, "updated_at": now}}
+    )
+
+    # Notify buyer via push
+    try:
+        from app.core.fcm import send_notification
+        await send_notification(
+            user_id=buyer_id,
+            title="Offer Accepted!",
+            body=f"Your offer of ₹{int(offer_price)} has been accepted. You can now proceed to payment.",
+            data={"listing_id": str(msg["listing_id"]), "thread_id": str(thread["_id"]), "type": "offer_accepted"},
+            notification_type="offer"
+        )
+    except Exception as e:
+        print(f"[chat] notification warning: {e}")
+
+    return {
+        "success": True,
+        "message_id": message_id,
+        "offer_status": "accepted",
+        "accepted_offer_price": offer_price,
+        "message": "Offer accepted successfully",
+    }
+
+
+# ── POST /chat/messages/{message_id}/reject-offer ───────────────────
+
+@router.post("/messages/{message_id}/reject-offer")
+async def reject_offer(message_id: str, request: Request, user=Depends(get_current_user)):
+    db = get_db()
+    await _ensure_indexes(db)
+    mid = _oid(message_id)
+    msg = await db.chat_messages.find_one({"_id": mid})
+    if not msg:
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Message not found"})
+
+    if msg.get("type") != "offer" or msg.get("offer_price") is None:
+        raise HTTPException(status_code=400, detail={"code": "not_an_offer", "message": "Message is not an offer"})
+
+    thread = await db.chat_threads.find_one({"_id": msg["thread_id"]})
+    if not thread:
+        raise HTTPException(status_code=404, detail={"code": "thread_not_found", "message": "Thread not found"})
+
+    seller_id = thread.get("seller_id")
+    if str(seller_id) != user["sub"]:
+        raise HTTPException(status_code=403, detail={"code": "forbidden", "message": "Only the seller can reject offers"})
+
+    if msg.get("offer_status") == "rejected":
+        return {"success": True, "message_id": message_id, "offer_status": "rejected", "message": "Offer already rejected"}
+
+    now = time.time()
+    offer_price = float(msg["offer_price"])
+    buyer_id = msg["sender_id"]
+
+    await db.chat_messages.update_one(
+        {"_id": mid},
+        {"$set": {"offer_status": "rejected", "resolved_at": now}}
+    )
+
+    notice_text = f"Offer of ₹{int(offer_price)} was declined by the seller."
+    await db.chat_messages.insert_one({
+        "thread_id": thread["_id"],
+        "listing_id": msg["listing_id"],
+        "sender_id": _oid(user["sub"]),
+        "message": notice_text,
+        "type": "system",
+        "created_at": now,
+        "read": False,
+    })
+    await db.chat_threads.update_one(
+        {"_id": thread["_id"]},
+        {"$set": {"last_message": notice_text, "last_message_at": now, "updated_at": now}}
+    )
+
+    try:
+        from app.core.fcm import send_notification
+        await send_notification(
+            user_id=buyer_id,
+            title="Offer Declined",
+            body=f"Your offer of ₹{int(offer_price)} was declined by the seller.",
+            data={"listing_id": str(msg["listing_id"]), "thread_id": str(thread["_id"]), "type": "offer_declined"},
+            notification_type="offer"
+        )
+    except Exception as e:
+        print(f"[chat] notification warning: {e}")
+
+    return {
+        "success": True,
+        "message_id": message_id,
+        "offer_status": "rejected",
+        "message": "Offer rejected successfully",
     }
 
 
@@ -340,6 +513,34 @@ async def get_messages(
     await db.chat_messages.update_many({"thread_id": thread_id, "sender_id": {"$ne": uid}, "read": False}, {"$set": {"read": True}})
     await db.chat_threads.update_one({"_id": thread_id}, {"$set": {f"unread_counts.{user['sub']}": 0}})
 
+    # Fetch other_user and listing info for clean header & offer resolution
+    buyer_id = thread.get("buyer_id")
+    seller_id = thread.get("seller_id")
+    other_id = seller_id if str(buyer_id) == user["sub"] else buyer_id
+
+    other_user_data = {"id": str(other_id) if other_id else "", "name": "SafeResale User", "email": ""}
+    if other_id:
+        try:
+            u = await db.users.find_one({"_id": ObjectId(str(other_id))})
+            if u:
+                other_user_data = {
+                    "id": str(u["_id"]),
+                    "name": u.get("name") or u.get("full_name") or ("Seller" if str(buyer_id) == user["sub"] else "Buyer"),
+                    "email": u.get("email") or "",
+                }
+        except Exception:
+            pass
+
+    listing_data = {"id": str(lid), "title": "Product", "price": 0.0, "seller_id": str(seller_id) if seller_id else ""}
+    listing_doc = await db.listings.find_one({"_id": lid})
+    if listing_doc:
+        listing_data = {
+            "id": str(listing_doc["_id"]),
+            "title": listing_doc.get("title") or "Product",
+            "price": float(listing_doc.get("price") or 0.0),
+            "seller_id": str(listing_doc.get("seller_id") or ""),
+        }
+
     out = []
     for m in msgs:
         out.append({
@@ -349,11 +550,22 @@ async def get_messages(
             "sender_id": str(m["sender_id"]),
             "message": m.get("message") or "",
             "offer_price": m.get("offer_price"),
+            "offer_status": m.get("offer_status") or ("pending" if m.get("offer_price") is not None else None),
             "created_at": m.get("created_at") or 0,
             "type": m.get("type") or "text",
             "read": m.get("read", False),
         })
-    return {"messages": out, "total": total, "page": page, "page_size": page_size, "thread_id": str(thread_id)}
+    return {
+        "messages": out,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "thread_id": str(thread_id),
+        "other_user": other_user_data,
+        "listing": listing_data,
+        "accepted_offer_price": thread.get("accepted_offer_price"),
+        "offer_status": thread.get("offer_status"),
+    }
 
 
 # ── Block / Unblock ─────────────────────────────────────────────────

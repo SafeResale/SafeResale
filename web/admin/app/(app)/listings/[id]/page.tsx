@@ -19,7 +19,9 @@ import {
   ShieldCheck,
   Stethoscope,
   TriangleAlert,
+  Sparkles,
 } from "lucide-react";
+import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { post } from "@/lib/api";
 import { useFetch, runMutation } from "@/lib/use-fetch";
@@ -113,6 +115,25 @@ export default function ListingDetailPage() {
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<string | null>(null);
   const [showRto, setShowRto] = useState(false);
+  const [isRunningAi, setIsRunningAi] = useState(false);
+
+  async function handleRunAi() {
+    setIsRunningAi(true);
+    try {
+      const res = await post<any>(`/admin/listings/${id}/re-evaluate`);
+      const cond = res?.vision?.condition?.class || res?.vision?.condition?.label;
+      const riskVal = res?.risk?.adjusted_score;
+      const detsCount = (res?.vision?.detections || []).reduce((acc: number, d: any) => acc + (d.detections?.length || 0), 0);
+      toast.success(
+        `AI & vision models re-evaluated! Risk: ${riskVal != null ? Math.round(riskVal) : "—"}/100${cond ? ` • Condition: ${cond}` : ""}${detsCount > 0 ? ` • ${detsCount} defect(s) detected` : " • No major defects"}`
+      );
+      reload();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to re-run AI models");
+    } finally {
+      setIsRunningAi(false);
+    }
+  }
 
   if (error) {
     return (
@@ -181,9 +202,30 @@ export default function ListingDetailPage() {
             <h1 className="text-2xl font-bold tracking-tight">Listing detail</h1>
             <p className="text-muted-foreground text-xs font-mono">{id}</p>
           </div>
-          <Button variant="outline" size="sm" onClick={() => router.push("/listings")}>
-            <ArrowLeft className="size-4" /> Back to listings
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="default"
+              size="sm"
+              disabled={isRunningAi}
+              onClick={handleRunAi}
+              className="gap-1.5"
+            >
+              {isRunningAi ? (
+                <>
+                  <Loader2 className="size-3.5 animate-spin" />
+                  Running AI Models...
+                </>
+              ) : (
+                <>
+                  <Sparkles className="size-3.5 text-amber-300" />
+                  Run Models &amp; AI Again
+                </>
+              )}
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => router.push("/listings")}>
+              <ArrowLeft className="size-4" /> Back to listings
+            </Button>
+          </div>
         </div>
       </div>
 
@@ -587,6 +629,64 @@ export default function ListingDetailPage() {
           </div>
 
           <div className="space-y-4 min-w-0">
+            {/* AI Re-evaluation Card */}
+            <Card className="@container/card border-primary/20 bg-primary/[0.02]">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base flex items-center justify-between">
+                  <span className="flex items-center gap-2">
+                    <Sparkles className="size-4 text-primary" />
+                    AI Models &amp; Risk Pipeline
+                  </span>
+                  {isRunningAi && <Loader2 className="size-4 animate-spin text-primary" />}
+                </CardTitle>
+                <CardDescription>
+                  Re-analyze listing photos, defect detector, condition classification, and multi-factor risk.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="rounded-lg border bg-muted/40 p-2.5 text-xs text-muted-foreground space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span>M1 Defect Detection:</span>
+                    <span className="font-mono font-medium text-foreground">YOLO11n-4</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span>M2 Condition Grading:</span>
+                    <span className="font-mono font-medium text-foreground">Visual Classifier</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span>M3 Image Authenticity:</span>
+                    <span className="font-mono font-medium text-foreground">ViT / Stock Detector</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span>Risk &amp; Trust Engine:</span>
+                    <span className="font-mono font-medium text-foreground">Multi-Factor v2</span>
+                  </div>
+                </div>
+
+                <Button
+                  variant="default"
+                  className="w-full gap-2 font-semibold"
+                  disabled={isRunningAi}
+                  onClick={handleRunAi}
+                >
+                  {isRunningAi ? (
+                    <>
+                      <Loader2 className="size-4 animate-spin" />
+                      Evaluating Images &amp; Re-scoring...
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="size-4 text-amber-300" />
+                      Run Models &amp; AI Again
+                    </>
+                  )}
+                </Button>
+                <p className="text-[11px] text-muted-foreground leading-normal">
+                  Triggers computer vision defect detection on all uploaded angles, updates condition classification, re-computes risk, and updates the trust score on the live listing.
+                </p>
+              </CardContent>
+            </Card>
+
             <Card className="@container/card">
               <CardHeader>
                 <CardTitle className="text-base">Moderation action</CardTitle>

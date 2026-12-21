@@ -70,6 +70,14 @@ class InspectionSubmitFindings(BaseModel):
     camera_condition: str | None = "good"
     connectivity_ok: bool = True
     biometrics_ok: bool = True
+    engine_condition: str | None = None
+    exterior_condition: str | None = None
+    tyres_condition: str | None = None
+    electricals_condition: str | None = None
+    keyboard_condition: str | None = None
+    thermal_condition: str | None = None
+    suspension_ok: bool | None = None
+    documents_ok: bool | None = None
     notes: str | None = None
     defects_found: list[str] = []
     photos: list[str] = []
@@ -94,7 +102,7 @@ def _stringify_ids(payload):
     return payload
 
 
-def compute_inspector_score(findings: dict) -> float:
+def compute_inspector_score(findings: dict, category: str = "mobile") -> float:
     """AI Scoring helper that translates inspector physical findings into a 0-100 quality score."""
     base_scores = {
         "excellent": 95.0,
@@ -104,19 +112,44 @@ def compute_inspector_score(findings: dict) -> float:
     }
     score = base_scores.get(str(findings.get("overall_condition", "good")).lower(), 80.0)
 
-    # Component deductions
-    deductions = 0.0
-    for comp in ["battery_condition", "screen_condition", "body_condition", "camera_condition"]:
-        val = str(findings.get(comp, "good")).lower()
-        if val == "poor":
-            deductions += 10.0
-        elif val == "fair":
-            deductions += 5.0
+    cat = (category or "").lower()
+    is_vehicle = any(c in cat for c in ("bike", "car", "vehicle", "scooter", "motorcycle", "auto"))
 
-    if not findings.get("connectivity_ok", True):
-        deductions += 12.0
-    if not findings.get("biometrics_ok", True):
-        deductions += 8.0
+    deductions = 0.0
+    if is_vehicle:
+        # Check vehicle sub-components: Engine, Exterior, Tyres, Electricals
+        comps = [
+            findings.get("engine_condition") or findings.get("screen_condition", "good"),
+            findings.get("exterior_condition") or findings.get("body_condition", "good"),
+            findings.get("tyres_condition") or findings.get("camera_condition", "good"),
+            findings.get("electricals_condition") or findings.get("battery_condition", "good"),
+        ]
+        for val in comps:
+            val_str = str(val).lower()
+            if val_str == "poor":
+                deductions += 10.0
+            elif val_str == "fair":
+                deductions += 5.0
+
+        suspension_ok = findings.get("suspension_ok") if findings.get("suspension_ok") is not None else findings.get("connectivity_ok", True)
+        if not suspension_ok:
+            deductions += 12.0
+
+        documents_ok = findings.get("documents_ok") if findings.get("documents_ok") is not None else findings.get("biometrics_ok", True)
+        if not documents_ok:
+            deductions += 15.0  # Missing/invalid RC or legal papers is a major deduction
+    else:
+        for comp in ["battery_condition", "screen_condition", "body_condition", "camera_condition"]:
+            val = str(findings.get(comp, "good")).lower()
+            if val == "poor":
+                deductions += 10.0
+            elif val == "fair":
+                deductions += 5.0
+
+        if not findings.get("connectivity_ok", True):
+            deductions += 12.0
+        if not findings.get("biometrics_ok", True):
+            deductions += 8.0
 
     defects = findings.get("defects_found") or []
     deductions += min(25.0, len(defects) * 6.0)
@@ -325,7 +358,14 @@ async def list_inspections(user=Depends(get_current_user)):
         if iid_str:
             it["inspector_id"] = iid_str
 
-        it["listing"] = listings_map.get(lid_str)
+        l_info = dict(listings_map.get(lid_str) or {})
+        if not l_info.get("address") and it.get("address"):
+            l_info["address"] = it.get("address")
+        if l_info.get("latitude") is None and it.get("latitude") is not None:
+            l_info["latitude"] = it.get("latitude")
+        if l_info.get("longitude") is None and it.get("longitude") is not None:
+            l_info["longitude"] = it.get("longitude")
+        it["listing"] = l_info
         it["buyer"] = users_map.get(bid_str)
         it["seller"] = users_map.get(sid_str)
         it["inspector"] = users_map.get(iid_str)
@@ -404,6 +444,9 @@ async def get_inspection(inspection_id: str, user=Depends(get_current_user)):
     if lid:
         listing = await db.listings.find_one({"_id": lid})
         if listing:
+            addr = listing.get("address") or doc.get("address")
+            lat = listing.get("latitude") if listing.get("latitude") is not None else doc.get("latitude")
+            lon = listing.get("longitude") if listing.get("longitude") is not None else doc.get("longitude")
             doc["listing"] = {
                 "id": str(listing["_id"]),
                 "title": listing.get("title"),
@@ -411,9 +454,9 @@ async def get_inspection(inspection_id: str, user=Depends(get_current_user)):
                 "category": listing.get("category"),
                 "brand": listing.get("brand"),
                 "model": listing.get("model"),
-                "address": listing.get("address"),
-                "latitude": listing.get("latitude"),
-                "longitude": listing.get("longitude"),
+                "address": addr,
+                "latitude": lat,
+                "longitude": lon,
                 "status": listing.get("status"),
             }
 
@@ -477,17 +520,20 @@ async def accept_inspection(inspection_id: str, request: Request, user=Depends(g
         }
     )
 
-    # Make sure user has inspector role
+    # Make sure user has inspector role (never downgrade an admin!)
     if inspector_user and inspector_user.get("role") != "inspector":
-        await db.users.update_one({"_id": ObjectId(inspector_id)}, {"$set": {"role": "inspector"}})
+        if inspector_user.get("role") == "admin" or "admin" in (inspector_user.get("roles") or []):
+            await db.users.update_one({"_id": ObjectId(inspector_id)}, {"$addToSet": {"roles": "inspector"}})
+        else:
+            await db.users.update_one({"_id": ObjectId(inspector_id)}, {"$set": {"role": "inspector"}})
 
     # FCM Notification to Buyer (absent for admin-created inspection tasks)
     if doc.get("buyer_id"):
         buyer_id = str(doc["buyer_id"])
         await send_notification(
             user_id=buyer_id,
-            title="Inspector Assigned! 🔍",
-            body=f"{inspector_name} has accepted your inspection request and will visit the device location.",
+            title="Inspector Assigned",
+            body=f"{inspector_name} has accepted your inspection request and will visit the inspection location.",
             data={
                 "type": "inspection_update",
                 "inspection_id": inspection_id,
@@ -514,21 +560,46 @@ async def update_inspection_progress(inspection_id: str, request: Request, user=
         raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Inspection not found"})
 
     now = time.time()
+
+    # Determine item category for personalized updates
+    listing_id = doc.get("listing_id")
+    category = "device"
+    if listing_id:
+        listing = await db.listings.find_one({"_id": listing_id})
+        if listing:
+            category = str(listing.get("category", "device")).lower()
+
+    is_vehicle = any(c in category for c in ("bike", "car", "vehicle", "scooter", "motorcycle", "auto"))
+    is_laptop = any(c in category for c in ("laptop", "computer", "pc", "macbook"))
+    is_watch = any(c in category for c in ("watch", "smartwatch", "wearable", "timepiece"))
+    is_appliance = any(c in category for c in ("appliance", "fridge", "refrigerator", "washing", "microwave", "ac", "television", "tv"))
+    item_label = "vehicle" if is_vehicle else ("laptop" if is_laptop else ("watch" if is_watch else ("appliance" if is_appliance else "item")))
+
     status_details = {
         "travelling": {
-            "label": "Inspector on the Way 🛵",
-            "desc": "The certified inspector is travelling to the inspection location.",
-            "notif_body": "Your inspector is travelling to inspect the second-hand device."
+            "label": "Inspector on the Way",
+            "desc": f"The certified inspector is travelling to the {item_label} inspection location.",
+            "notif_body": f"Your inspector is travelling to inspect the {item_label}."
         },
         "arrived": {
-            "label": "Inspector Arrived 📍",
+            "label": "Inspector Arrived",
             "desc": "Inspector has reached the seller's location and met for physical inspection.",
-            "notif_body": "Inspector has arrived at the location to inspect the device."
+            "notif_body": f"Inspector has arrived at the location to inspect the {item_label}."
         },
         "in_progress": {
-            "label": "Inspection in Progress ⚙️",
-            "desc": "Conducting 18-point hardware, body, screen, and battery health checks.",
-            "notif_body": "Hardware & body inspection is currently underway."
+            "label": "Inspection in Progress",
+            "desc": (
+                "Conducting comprehensive vehicle inspection (engine, transmission, body panels, tyres, electricals, and RTO docs)."
+                if is_vehicle else
+                ("Conducting comprehensive laptop inspection (display, keyboard, battery health, ports, and thermals)."
+                if is_laptop else
+                ("Conducting certified watch physical inspection (dial, case, strap, movement accuracy, and hallmarks)."
+                if is_watch else
+                ("Conducting comprehensive appliance physical inspection (motor, cooling/heating, seals, and electrical safety)."
+                if is_appliance else
+                "Conducting on-site physical inspection and condition audit.")))
+            ),
+            "notif_body": f"{item_label.capitalize()} inspection is currently underway."
         }
     }
 
@@ -590,9 +661,24 @@ async def submit_inspection_report(inspection_id: str, body: InspectionSubmitFin
     now = time.time()
     findings_dict = body.dict()
 
+    # Determine item category
+    listing_id = doc.get("listing_id")
+    listing_category = "mobile"
+    if listing_id:
+        listing = await db.listings.find_one({"_id": listing_id})
+        if listing:
+            listing_category = str(listing.get("category", "mobile")).lower()
+
+    is_vehicle = any(c in listing_category for c in ("bike", "car", "vehicle", "scooter", "motorcycle", "auto"))
+    is_laptop = any(c in listing_category for c in ("laptop", "computer", "pc", "macbook"))
+    is_watch = any(c in listing_category for c in ("watch", "smartwatch", "wearable", "timepiece"))
+    is_appliance = any(c in listing_category for c in ("appliance", "fridge", "refrigerator", "washing", "microwave", "ac", "television", "tv"))
+    item_type = "vehicle" if is_vehicle else ("laptop" if is_laptop else ("watch" if is_watch else ("appliance" if is_appliance else "item")))
+
     # Calculate AI Score based on inspector evaluation
-    ai_score = body.calculated_score or compute_inspector_score(findings_dict)
+    ai_score = body.calculated_score or compute_inspector_score(findings_dict, category=listing_category)
     findings_dict["score"] = ai_score
+    findings_dict["category"] = listing_category
 
     # Determine verdict label
     if ai_score >= 80:
@@ -610,8 +696,8 @@ async def submit_inspection_report(inspection_id: str, body: InspectionSubmitFin
 
     timeline_entry = {
         "status": "completed",
-        "label": f"Inspection Completed (Score: {int(ai_score)}/100) ✅",
-        "description": f"Verified with {verdict}. Detailed inspection report ready.",
+        "label": f"Inspection Completed (Score: {int(ai_score)}/100)",
+        "description": f"Verified with {verdict}. Detailed {item_type} inspection report ready.",
         "timestamp": now,
     }
 
@@ -631,7 +717,6 @@ async def submit_inspection_report(inspection_id: str, body: InspectionSubmitFin
     )
 
     # Update Listing's diagnostic & trust score
-    listing_id = doc.get("listing_id")
     if listing_id:
         from app.api.listings import _trust_rating
         listing = await db.listings.find_one({"_id": listing_id})
@@ -654,8 +739,8 @@ async def submit_inspection_report(inspection_id: str, body: InspectionSubmitFin
     buyer_id = str(doc.get("buyer_id"))
     await send_notification(
         user_id=buyer_id,
-        title="Inspection Report Ready! 🎯",
-        body=f"Your device check scored {int(ai_score)}/100 ({verdict}). You can safely proceed with purchase.",
+        title="Inspection Report Ready",
+        body=f"Your {item_type} check scored {int(ai_score)}/100 ({verdict}). You can safely proceed with purchase.",
         data={
             "type": "inspection_completed",
             "inspection_id": inspection_id,
@@ -669,8 +754,8 @@ async def submit_inspection_report(inspection_id: str, body: InspectionSubmitFin
     if doc.get("seller_id"):
         await send_notification(
             user_id=str(doc["seller_id"]),
-            title="Inspection Report Completed! 🏷️",
-            body=f"Inspector completed verification with score {int(ai_score)}/100.",
+            title="Inspection Report Completed",
+            body=f"Inspector completed {item_type} verification with score {int(ai_score)}/100.",
             data={
                 "type": "inspection_completed",
                 "inspection_id": inspection_id,

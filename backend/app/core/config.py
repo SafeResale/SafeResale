@@ -20,9 +20,15 @@ class Settings(BaseSettings):
     google_client_secret: str = ""
     public_base_url: str = "http://localhost:8000"
     log_level: str = "info"
-    mobileapi_key: str = "569d50153457a9f98575e86ce73b6ce36f516bf0"
-    razorpay_key_id: str = "rzp_test_RwZBAETIsyU1Cq"
-    razorpay_key_secret: str = "A2ymjiygSrt3IXhlwISzAPTp"
+    mobileapi_key: str = ""
+    razorpay_key_id: str = ""
+    razorpay_key_secret: str = ""
+    gemini_api_key: str = ""
+    rc_gemini_api_key: str = ""
+    nvapi_key: str = ""
+    nvidia_api_key: str = ""
+    nvidia_model: str = "meta/llama-3.2-11b-vision-instruct"
+    nvidia_endpoint: str = "https://integrate.api.nvidia.com/v1/chat/completions"
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 

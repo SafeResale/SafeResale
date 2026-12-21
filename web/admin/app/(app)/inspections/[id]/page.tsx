@@ -9,6 +9,7 @@ import {
   User, 
   ShieldCheck, 
   Bike, 
+  Car,
   CheckCircle2, 
   Clock, 
   Sparkles, 
@@ -19,7 +20,18 @@ import {
   Battery,
   AlertTriangle,
   History,
-  Send
+  Send,
+  Gauge,
+  Disc,
+  Zap,
+  Sliders,
+  FileCheck,
+  Laptop,
+  Keyboard,
+  Fan,
+  Wrench,
+  Navigation,
+  ExternalLink
 } from "lucide-react";
 import { useFetch } from "@/lib/use-fetch";
 import { post } from "@/lib/api";
@@ -46,6 +58,12 @@ export default function InspectionDetailPage({ params }: PageProps) {
 
   const { data, loading, error, reload } = useFetch<{ inspection: any }>(`/inspections/${id}`);
   const inspection = data?.inspection;
+  const category = (inspection?.listing?.category || "").toLowerCase();
+  const isVehicle = ["bike", "motorcycle", "scooter", "car", "vehicle", "auto", "bicycle", "two-wheeler", "four-wheeler", "cars", "bikes"].some(c => category.includes(c));
+  const isLaptop = ["laptop", "computer", "macbook", "pc", "desktop"].some(c => category.includes(c));
+  const isWatch = ["watch", "smartwatch", "wearable", "timepiece", "watches"].some(c => category.includes(c));
+  const isAppliance = ["appliance", "fridge", "refrigerator", "washing", "microwave", "ac", "air conditioner", "television", "tv", "appliances"].some(c => category.includes(c));
+  const isMobile = ["mobile", "phone", "smartphone", "tablet", "ipad", "iphone", "android"].some(c => category.includes(c));
 
   // Form State for Inspection Findings
   const [overallCondition, setOverallCondition] = useState<string>("good");
@@ -66,12 +84,25 @@ export default function InspectionDetailPage({ params }: PageProps) {
     if (inspection?.findings) {
       const f = inspection.findings;
       if (f.overall_condition) setOverallCondition(f.overall_condition);
-      if (f.battery_condition) setBatteryCondition(f.battery_condition);
-      if (f.screen_condition) setScreenCondition(f.screen_condition);
-      if (f.body_condition) setBodyCondition(f.body_condition);
-      if (f.camera_condition) setCameraCondition(f.camera_condition);
-      if (f.connectivity_ok !== undefined) setConnectivityOk(f.connectivity_ok);
-      if (f.biometrics_ok !== undefined) setBiometricsOk(f.biometrics_ok);
+
+      if (f.engine_condition) setScreenCondition(f.engine_condition);
+      else if (f.screen_condition) setScreenCondition(f.screen_condition);
+
+      if (f.exterior_condition) setBodyCondition(f.exterior_condition);
+      else if (f.body_condition) setBodyCondition(f.body_condition);
+
+      if (f.tyres_condition) setCameraCondition(f.tyres_condition);
+      else if (f.camera_condition) setCameraCondition(f.camera_condition);
+
+      if (f.electricals_condition) setBatteryCondition(f.electricals_condition);
+      else if (f.battery_condition) setBatteryCondition(f.battery_condition);
+
+      if (f.suspension_ok !== undefined) setConnectivityOk(f.suspension_ok);
+      else if (f.connectivity_ok !== undefined) setConnectivityOk(f.connectivity_ok);
+
+      if (f.documents_ok !== undefined) setBiometricsOk(f.documents_ok);
+      else if (f.biometrics_ok !== undefined) setBiometricsOk(f.biometrics_ok);
+
       if (f.defects_found) setSelectedDefects(f.defects_found);
       if (f.notes) setNotes(f.notes);
     }
@@ -93,7 +124,7 @@ export default function InspectionDetailPage({ params }: PageProps) {
     });
 
     if (!connectivityOk) score -= 12;
-    if (!biometricsOk) score -= 8;
+    if (!biometricsOk) score -= isVehicle ? 15 : 8;
     score -= Math.min(25, selectedDefects.length * 6);
 
     return Math.max(10, Math.min(100, Math.round(score)));
@@ -127,6 +158,15 @@ export default function InspectionDetailPage({ params }: PageProps) {
         camera_condition: cameraCondition,
         connectivity_ok: connectivityOk,
         biometrics_ok: biometricsOk,
+        // Category-specific semantic aliases
+        engine_condition: isVehicle ? screenCondition : undefined,
+        exterior_condition: isVehicle ? bodyCondition : undefined,
+        tyres_condition: isVehicle ? cameraCondition : undefined,
+        electricals_condition: isVehicle ? batteryCondition : undefined,
+        keyboard_condition: isLaptop ? bodyCondition : undefined,
+        thermal_condition: isLaptop ? cameraCondition : undefined,
+        suspension_ok: isVehicle ? connectivityOk : undefined,
+        documents_ok: isVehicle ? biometricsOk : undefined,
         defects_found: selectedDefects,
         notes: notes,
         calculated_score: estimatedScore,
@@ -134,7 +174,7 @@ export default function InspectionDetailPage({ params }: PageProps) {
       };
 
       await post(`/inspections/${id}/submit-report`, payload);
-      toast.success("Inspection report certified & AI Trust Score saved!");
+      toast.success("Inspection report certified and AI Trust Score saved.");
       reload();
     } catch (err: any) {
       toast.error(err?.message || "Failed to submit inspection report");
@@ -151,7 +191,36 @@ export default function InspectionDetailPage({ params }: PageProps) {
     }
   };
 
-  const availableDefects = [
+  const vehicleDefects = [
+    "Engine oil leakage / seep",
+    "Abnormal engine smoke / knocking",
+    "Brake pad wear > 70%",
+    "Tyre tread worn (< 2mm)",
+    "Dents / deep scratches on body panels",
+    "Repainted / non-original body panels",
+    "Fork seal leak / shock absorber noise",
+    "Electrical / self-starter fault",
+    "Headlight / tail light / indicators non-functional",
+    "Chassis / apron damage or rust",
+    "Expired insurance / PUC certificate",
+    "Chain & sprocket worn / loose"
+  ];
+
+  const laptopDefects = [
+    "Display dead pixels / light bleed",
+    "Loose / cracked display hinge",
+    "Key sticking / keyboard key unfunctional",
+    "Trackpad click / multi-touch unresponsive",
+    "Battery health below 75%",
+    "Non-OEM / damaged power charger",
+    "Thermal throttling / loud fan noise",
+    "Dent on corner / chassis flex",
+    "Loose USB / HDMI / Type-C port",
+    "Liquid ingress indicator triggered",
+    "Speaker audio distortion / crackle"
+  ];
+
+  const mobileDefects = [
     "Hairline screen scratch",
     "Deep glass scratch",
     "Dent on corner frame",
@@ -163,6 +232,55 @@ export default function InspectionDetailPage({ params }: PageProps) {
     "Replaced non-OEM display",
     "Water ingress sticker triggered"
   ];
+
+  const watchDefects = [
+    "Dial / crystal hairline scratch",
+    "Deep glass scratch or chipped crystal",
+    "Bezel / case dent or heavy scuff",
+    "Strap / bracelet worn or replaced",
+    "Clasp / buckle loose or damaged",
+    "Crown / pusher stiff or non-functional",
+    "Timekeeping runs noticeably fast or slow",
+    "Moisture / condensation inside dial",
+    "Serial number missing or unreadable",
+    "Original box or warranty card missing"
+  ];
+
+  const applianceDefects = [
+    "Compressor / motor abnormal noise",
+    "Cooling / heating insufficient or erratic",
+    "Door gasket / seal torn or leaking",
+    "Dents, rust or scratches on outer body",
+    "Control panel / buttons unresponsive",
+    "Damaged power cord / exposed wire",
+    "Water inlet / drainage pump leakage",
+    "Excessive vibration / shaking during cycle",
+    "Internal shelves / trays missing",
+    "Display / indicator lights non-functional"
+  ];
+
+  const generalDefects = [
+    "Surface scratches, scuffs or marks",
+    "Structural dent, crack or chip",
+    "Loose joints, hinges or fasteners",
+    "Missing original parts or accessories",
+    "Noticeable fading, stains or odour",
+    "Altered or non-OEM replacement parts",
+    "Mechanical resistance or stiff operation",
+    "Missing purchase receipt / warranty card"
+  ];
+
+  const availableDefects = isVehicle 
+    ? vehicleDefects 
+    : isLaptop 
+    ? laptopDefects 
+    : isWatch 
+    ? watchDefects 
+    : isAppliance 
+    ? applianceDefects 
+    : isMobile 
+    ? mobileDefects 
+    : generalDefects;
 
   if (loading) {
     return (
@@ -191,6 +309,16 @@ export default function InspectionDetailPage({ params }: PageProps) {
   const isCompleted = inspection.status === "completed";
   const currentStatus = inspection.status;
 
+  const addressText = inspection.listing?.address || inspection.address || "";
+  const lat = inspection.listing?.latitude ?? inspection.latitude;
+  const lon = inspection.listing?.longitude ?? inspection.longitude;
+  const hasCoords = typeof lat === "number" && typeof lon === "number";
+  const mapsUrl = hasCoords 
+    ? `https://www.google.com/maps/search/?api=1&query=${lat},${lon}`
+    : addressText 
+    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addressText)}`
+    : null;
+
   return (
     <div className="flex flex-col gap-6 min-w-0 p-4 lg:p-6 max-w-6xl mx-auto w-full">
       {/* Navigation & Header */}
@@ -204,10 +332,13 @@ export default function InspectionDetailPage({ params }: PageProps) {
         </Link>
         
         <PageHeader
-          title={inspection.listing?.title || "Device Inspection"}
-          description={`ID: ${inspection._id} • Requested on ${new Date(inspection.created_at * 1000).toLocaleDateString()}`}
+          title={inspection.listing?.title || (isVehicle ? "Vehicle Inspection" : isLaptop ? "Laptop Inspection" : isWatch ? "Watch Inspection" : isAppliance ? "Appliance Inspection" : isMobile ? "Device Inspection" : "Physical Inspection")}
+          description={`ID: ${inspection._id} • Category: ${(inspection.listing?.category || "general").toUpperCase()} • Requested on ${new Date(inspection.created_at * 1000).toLocaleDateString()}`}
           actions={
             <div className="flex items-center gap-2">
+              <Badge variant="secondary" className="text-sm px-3 py-1 font-mono uppercase">
+                {inspection.listing?.category || "Device"}
+              </Badge>
               <Badge variant="outline" className="text-sm px-3 py-1 font-mono uppercase">
                 {currentStatus.replace("_", " ")}
               </Badge>
@@ -286,7 +417,7 @@ export default function InspectionDetailPage({ params }: PageProps) {
                   className="gap-2 cursor-pointer bg-purple-600 hover:bg-purple-700 text-white"
                 >
                   <Bike className="h-4 w-4" />
-                  Start Travelling to Location 🛵
+                  Start Travelling to Location
                 </Button>
               )}
 
@@ -297,7 +428,7 @@ export default function InspectionDetailPage({ params }: PageProps) {
                   className="gap-2 cursor-pointer bg-blue-600 hover:bg-blue-700 text-white"
                 >
                   <MapPin className="h-4 w-4" />
-                  Mark as Arrived at Location 📍
+                  Mark as Arrived at Location
                 </Button>
               )}
 
@@ -307,8 +438,8 @@ export default function InspectionDetailPage({ params }: PageProps) {
                   disabled={isUpdatingStatus}
                   className="gap-2 cursor-pointer bg-indigo-600 hover:bg-indigo-700 text-white"
                 >
-                  <Cpu className="h-4 w-4" />
-                  Begin Physical Hardware Testing ⚙️
+                  {isVehicle ? <Wrench className="h-4 w-4" /> : <Cpu className="h-4 w-4" />}
+                  {isVehicle ? "Begin Physical Vehicle Inspection" : isLaptop ? "Begin Physical Laptop Inspection" : "Begin Physical Hardware Testing"}
                 </Button>
               )}
 
@@ -354,14 +485,49 @@ export default function InspectionDetailPage({ params }: PageProps) {
                 )}
               </div>
 
-              {inspection.listing?.address && (
-                <div className="p-2.5 rounded bg-muted/40 space-y-1">
-                  <div className="font-semibold text-foreground flex items-center gap-1">
-                    <MapPin className="h-3 w-3 text-red-500" /> Inspection Address
+              {/* Product Inspection Location */}
+              <div className="p-3 rounded-lg border border-primary/20 bg-primary/5 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="font-semibold text-foreground flex items-center gap-1.5 text-xs">
+                    <MapPin className="h-4 w-4 text-red-500 shrink-0" />
+                    <span>Product Inspection Location</span>
                   </div>
-                  <div className="text-muted-foreground">{inspection.listing.address}</div>
+                  {hasCoords && (
+                    <Badge variant="outline" className="text-[10px] font-mono px-1.5 py-0 bg-background text-primary border-primary/30">
+                      GPS Verified
+                    </Badge>
+                  )}
                 </div>
-              )}
+
+                <div className="text-xs text-foreground font-medium leading-relaxed">
+                  {addressText || "On-site pickup location (Contact seller to confirm location)"}
+                </div>
+
+                {hasCoords && (
+                  <div className="text-[11px] text-muted-foreground font-mono">
+                    Coordinates: {lat?.toFixed(5)}, {lon?.toFixed(5)}
+                  </div>
+                )}
+
+                <div className="pt-1 flex flex-wrap items-center gap-2">
+                  {mapsUrl && (
+                    <Button asChild size="sm" className="h-8 gap-1.5 text-xs bg-primary hover:bg-primary/90 text-primary-foreground">
+                      <a href={mapsUrl} target="_blank" rel="noopener noreferrer">
+                        <Navigation className="h-3.5 w-3.5" />
+                        Navigate in Google Maps
+                      </a>
+                    </Button>
+                  )}
+                  {inspection.seller?.phone && (
+                    <Button asChild variant="outline" size="sm" className="h-8 gap-1.5 text-xs">
+                      <a href={`tel:${inspection.seller.phone}`}>
+                        <Phone className="h-3.5 w-3.5" />
+                        Call Seller
+                      </a>
+                    </Button>
+                  )}
+                </div>
+              </div>
             </CardContent>
           </Card>
 
@@ -402,10 +568,30 @@ export default function InspectionDetailPage({ params }: PageProps) {
                 <div>
                   <CardTitle className="text-lg flex items-center gap-2">
                     <ShieldCheck className="h-5 w-5 text-emerald-500" />
-                    Physical Inspection Checklist
+                    {isVehicle 
+                      ? "Vehicle Physical Inspection Checklist" 
+                      : isLaptop 
+                      ? "Laptop Hardware Inspection Checklist" 
+                      : isWatch 
+                      ? "Watch Physical Inspection Checklist" 
+                      : isAppliance 
+                      ? "Appliance Physical Inspection Checklist" 
+                      : isMobile 
+                      ? "Device Hardware Inspection Checklist" 
+                      : "Physical Inspection Checklist"}
                   </CardTitle>
                   <CardDescription>
-                    Test hardware components and submit verified findings.
+                    {isVehicle
+                      ? "Inspect engine, transmission, body panels, tyres, electricals, and verify legal documentation."
+                      : isLaptop
+                      ? "Test display, battery health, keyboard, thermals, and peripheral ports."
+                      : isWatch
+                      ? "Inspect dial crystal, case, strap, crown movement, timekeeping accuracy, and hallmarks."
+                      : isAppliance
+                      ? "Inspect motor/compressor, door seals, controls, power cabling, and electrical safety."
+                      : isMobile
+                      ? "Test display, battery health, frame, camera sensors, and biometrics."
+                      : "Inspect structural integrity, cosmetic condition, moving components, and accessories."}
                   </CardDescription>
                 </div>
 
@@ -422,7 +608,9 @@ export default function InspectionDetailPage({ params }: PageProps) {
             <CardContent className="space-y-6">
               {/* Overall Condition */}
               <div className="space-y-2">
-                <Label className="text-sm font-semibold">Overall Device Condition</Label>
+                <Label className="text-sm font-semibold">
+                  {isVehicle ? "Overall Vehicle Condition" : isLaptop ? "Overall Laptop Condition" : isWatch ? "Overall Watch Condition" : isAppliance ? "Overall Appliance Condition" : isMobile ? "Overall Device Condition" : "Overall Item Condition"}
+                </Label>
                 <RadioGroup 
                   value={overallCondition} 
                   onValueChange={setOverallCondition}
@@ -444,10 +632,11 @@ export default function InspectionDetailPage({ params }: PageProps) {
 
               {/* Sub-Components Health Checks */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {/* Screen */}
+                {/* Component 1: Vehicle -> Engine & Transmission | Laptop -> Display & Hinges | Mobile -> Display & Touch */}
                 <div className="space-y-2 border rounded-lg p-3">
                   <Label className="text-xs font-semibold flex items-center gap-1.5">
-                    <Smartphone className="h-3.5 w-3.5" /> Display &amp; Touch
+                    {isVehicle ? <Gauge className="h-3.5 w-3.5" /> : isLaptop ? <Laptop className="h-3.5 w-3.5" /> : <Smartphone className="h-3.5 w-3.5" />}
+                    {isVehicle ? "Engine & Transmission" : isLaptop ? "Display & Hinges" : isWatch ? "Dial, Crystal & Bezel" : isAppliance ? "Motor, Compressor & Cooling" : isMobile ? "Display & Touch" : "Structural Frame & Body"}
                   </Label>
                   <RadioGroup 
                     value={screenCondition} 
@@ -464,30 +653,11 @@ export default function InspectionDetailPage({ params }: PageProps) {
                   </RadioGroup>
                 </div>
 
-                {/* Battery */}
+                {/* Component 2: Vehicle -> Exterior, Frame & Paint | Laptop -> Battery Health & Charger | Mobile -> Battery Health */}
                 <div className="space-y-2 border rounded-lg p-3">
                   <Label className="text-xs font-semibold flex items-center gap-1.5">
-                    <Battery className="h-3.5 w-3.5" /> Battery Health
-                  </Label>
-                  <RadioGroup 
-                    value={batteryCondition} 
-                    onValueChange={setBatteryCondition}
-                    disabled={isCompleted}
-                    className="flex gap-2"
-                  >
-                    {["good", "fair", "poor"].map(o => (
-                      <div key={o} className="flex items-center space-x-1.5">
-                        <RadioGroupItem value={o} id={`bat-${o}`} />
-                        <Label htmlFor={`bat-${o}`} className="capitalize text-xs cursor-pointer">{o}</Label>
-                      </div>
-                    ))}
-                  </RadioGroup>
-                </div>
-
-                {/* Body / Housing */}
-                <div className="space-y-2 border rounded-lg p-3">
-                  <Label className="text-xs font-semibold flex items-center gap-1.5">
-                    <Smartphone className="h-3.5 w-3.5" /> Body &amp; Frame
+                    {isVehicle ? (category.includes("car") ? <Car className="h-3.5 w-3.5" /> : <Bike className="h-3.5 w-3.5" />) : <Battery className="h-3.5 w-3.5" />}
+                    {isVehicle ? "Exterior, Frame & Paint" : isLaptop ? "Battery Health & Charger" : isWatch ? "Case, Strap & Clasp" : isAppliance ? "Exterior Body & Door/Lid Seal" : isMobile ? "Battery Health" : "Exterior Finish & Surface"}
                   </Label>
                   <RadioGroup 
                     value={bodyCondition} 
@@ -504,35 +674,71 @@ export default function InspectionDetailPage({ params }: PageProps) {
                   </RadioGroup>
                 </div>
 
-                {/* Camera */}
+                {/* Component 3: Vehicle -> Tyres, Brakes & Wheels | Laptop -> Keyboard & Trackpad | Mobile -> Body & Frame */}
                 <div className="space-y-2 border rounded-lg p-3">
                   <Label className="text-xs font-semibold flex items-center gap-1.5">
-                    <Camera className="h-3.5 w-3.5" /> Camera &amp; Sensors
+                    {isVehicle ? <Disc className="h-3.5 w-3.5" /> : isLaptop ? <Keyboard className="h-3.5 w-3.5" /> : <Smartphone className="h-3.5 w-3.5" />}
+                    {isVehicle ? "Tyres, Brakes & Wheels" : isLaptop ? "Keyboard & Trackpad" : isWatch ? "Crown, Movement & Hands" : isAppliance ? "Controls, Display & Knobs" : isMobile ? "Body & Frame" : "Mechanical & Moving Parts"}
                   </Label>
                   <RadioGroup 
-                    value={cameraCondition} 
-                    onValueChange={setCameraCondition}
+                    value={isVehicle ? cameraCondition : bodyCondition} 
+                    onValueChange={isVehicle ? setCameraCondition : setBodyCondition}
                     disabled={isCompleted}
                     className="flex gap-2"
                   >
                     {["good", "fair", "poor"].map(o => (
                       <div key={o} className="flex items-center space-x-1.5">
-                        <RadioGroupItem value={o} id={`cam-${o}`} />
-                        <Label htmlFor={`cam-${o}`} className="capitalize text-xs cursor-pointer">{o}</Label>
+                        <RadioGroupItem value={o} id={`c3-${o}`} />
+                        <Label htmlFor={`c3-${o}`} className="capitalize text-xs cursor-pointer">{o}</Label>
+                      </div>
+                    ))}
+                  </RadioGroup>
+                </div>
+
+                {/* Component 4: Vehicle -> Electricals, Lights & Battery | Laptop -> Thermals, Fans & Ports | Mobile -> Camera & Sensors */}
+                <div className="space-y-2 border rounded-lg p-3">
+                  <Label className="text-xs font-semibold flex items-center gap-1.5">
+                    {isVehicle ? <Zap className="h-3.5 w-3.5" /> : isLaptop ? <Fan className="h-3.5 w-3.5" /> : <Camera className="h-3.5 w-3.5" />}
+                    {isVehicle ? "Electricals, Lights & Battery" : isLaptop ? "Thermals, Fans & Ports" : isWatch ? "Water Resistance & Gaskets" : isAppliance ? "Power Cord, Plug & Wiring" : isMobile ? "Camera & Sensors" : "Accessories & Inclusions"}
+                  </Label>
+                  <RadioGroup 
+                    value={isVehicle ? batteryCondition : cameraCondition} 
+                    onValueChange={isVehicle ? setBatteryCondition : setCameraCondition}
+                    disabled={isCompleted}
+                    className="flex gap-2"
+                  >
+                    {["good", "fair", "poor"].map(o => (
+                      <div key={o} className="flex items-center space-x-1.5">
+                        <RadioGroupItem value={o} id={`c4-${o}`} />
+                        <Label htmlFor={`c4-${o}`} className="capitalize text-xs cursor-pointer">{o}</Label>
                       </div>
                     ))}
                   </RadioGroup>
                 </div>
               </div>
 
-              {/* Functional Sensors */}
+              {/* Functional Checks */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {/* Switch 1: Vehicle -> Steering & Suspension | Laptop/Mobile -> Connectivity */}
                 <div className="flex items-center justify-between border rounded-lg p-3">
                   <div className="space-y-0.5">
                     <Label className="text-xs font-semibold flex items-center gap-1">
-                      <Wifi className="h-3.5 w-3.5" /> Connectivity
+                      {isVehicle ? <Sliders className="h-3.5 w-3.5" /> : <Wifi className="h-3.5 w-3.5" />}
+                      {isVehicle ? "Steering & Suspension" : isLaptop ? "Connectivity & Webcam" : isWatch ? "Movement & Timekeeping Accurate" : isAppliance ? "All Cycles & Modes Operational" : isMobile ? "Connectivity" : "Fully Operational & Functional"}
                     </Label>
-                    <p className="text-[11px] text-muted-foreground">WiFi, Bluetooth &amp; SIM work</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {isVehicle
+                        ? "Fork seals, shocks, steering cone & wheel alignment OK"
+                        : isLaptop
+                        ? "Wi-Fi, Bluetooth, webcam & mic operational"
+                        : isWatch
+                        ? "Smooth winding, hands align accurately & movement ticks cleanly"
+                        : isAppliance
+                        ? "Main motor cycle, pump, cooling/heating & controls operational"
+                        : isMobile
+                        ? "WiFi, Bluetooth & SIM work"
+                        : "Item functions as expected with no mechanical or operational failure"}
+                    </p>
                   </div>
                   <Switch 
                     checked={connectivityOk} 
@@ -541,12 +747,26 @@ export default function InspectionDetailPage({ params }: PageProps) {
                   />
                 </div>
 
+                {/* Switch 2: Vehicle -> RC & RTO Documents | Laptop -> Biometrics & Security | Mobile -> Biometrics */}
                 <div className="flex items-center justify-between border rounded-lg p-3">
                   <div className="space-y-0.5">
                     <Label className="text-xs font-semibold flex items-center gap-1">
-                      <Cpu className="h-3.5 w-3.5" /> Biometrics
+                      {isVehicle ? <FileCheck className="h-3.5 w-3.5" /> : isLaptop ? <ShieldCheck className="h-3.5 w-3.5" /> : <Cpu className="h-3.5 w-3.5" />}
+                      {isVehicle ? "RC & RTO Documents" : isLaptop ? "Biometrics & Security" : isWatch ? "Authenticity & Serial Number" : isAppliance ? "Electrical Safety & Earthing" : isMobile ? "Biometrics" : "Authenticity & Ownership Papers"}
                     </Label>
-                    <p className="text-[11px] text-muted-foreground">Fingerprint / Face ID operational</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {isVehicle
+                        ? "Original RC verified, Chassis/Engine match & valid insurance/PUC"
+                        : isLaptop
+                        ? "Fingerprint / Windows Hello / Touch ID operational"
+                        : isWatch
+                        ? "Caseback serial number verified, brand hallmarks & original papers match"
+                        : isAppliance
+                        ? "3-pin earthing intact, cable undamaged, no current leakage"
+                        : isMobile
+                        ? "Fingerprint / Face ID operational"
+                        : "Genuine item verified, serial or invoice matches seller details"}
+                    </p>
                   </div>
                   <Switch 
                     checked={biometricsOk} 
@@ -560,7 +780,7 @@ export default function InspectionDetailPage({ params }: PageProps) {
               <div className="space-y-2">
                 <Label className="text-sm font-semibold flex items-center gap-1.5">
                   <AlertTriangle className="h-4 w-4 text-amber-500" />
-                  Identified Physical Defects
+                  {isVehicle ? "Identified Vehicle Defects & Issues" : isLaptop ? "Identified Hardware Defects & Issues" : "Identified Physical Defects"}
                 </Label>
                 <div className="flex flex-wrap gap-2 pt-1">
                   {availableDefects.map((defect) => {
@@ -589,7 +809,13 @@ export default function InspectionDetailPage({ params }: PageProps) {
               <div className="space-y-2">
                 <Label className="text-sm font-semibold">Inspector Clinical Notes</Label>
                 <Textarea
-                  placeholder="Provide objective on-site feedback for the buyer..."
+                  placeholder={
+                    isVehicle
+                      ? "Provide objective on-site vehicle, mechanical and documentation feedback for the buyer..."
+                      : isLaptop
+                      ? "Provide objective on-site hardware, thermal and battery health feedback for the buyer..."
+                      : "Provide objective on-site feedback for the buyer..."
+                  }
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   disabled={isCompleted}

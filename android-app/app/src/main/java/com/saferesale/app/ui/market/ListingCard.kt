@@ -1,5 +1,10 @@
 package com.saferesale.app.ui.market
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -26,7 +31,6 @@ import com.saferesale.app.domain.model.MarketListing
 
 private val ItemBorder = Color(0x21000000) // black @ 13%, eclassify card border
 
-// eclassify grid ItemCard: white, radius 18, bordered, image ≈ screenHeight/5.45
 @Composable
 fun ListingCard(
     listing: MarketListing,
@@ -38,16 +42,14 @@ fun ListingCard(
         onClick = onClick,
         modifier = modifier,
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
     ) {
         Column(Modifier.padding(1.dp)) {
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .height(150.dp)
-                    .clip(RoundedCornerShape(topStart = 17.dp, topEnd = 17.dp))
+                    .aspectRatio(0.91f)
+                    .clip(RoundedCornerShape(16.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
             ) {
                 if (coverKey != null) {
@@ -66,34 +68,6 @@ fun ListingCard(
                         )
                     }
                 }
-                if (verifiedListing(listing)) {
-                    Surface(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(8.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        shape = RoundedCornerShape(50),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                Icons.Default.Verified,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(12.dp),
-                            )
-                            Spacer(Modifier.width(3.dp))
-                            Text(
-                                "Verified",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
-                }
                 TrustBadge(
                     listing,
                     modifier = Modifier
@@ -101,12 +75,12 @@ fun ListingCard(
                         .padding(8.dp),
                 )
             }
-            Column(Modifier.padding(10.dp)) {
+            Column(Modifier.padding(start = 3.dp, end = 3.dp, top = 9.dp, bottom = 6.dp)) {
                 Text(
                     formatPrice(listing.price),
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                 )
                 Spacer(Modifier.height(3.dp))
@@ -118,20 +92,7 @@ fun ListingCard(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Spacer(Modifier.height(4.dp))
-                val sub = listOfNotNull(
-                    listing.brand,
-                    listing.model,
-                    listing.storage,
-                ).joinToString(" · ").ifBlank { formatCategory(listing.category) }
-                Text(
-                    sub,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                if (timeAgo(listing.created_at).isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         Icons.Default.Schedule,
                         contentDescription = null,
@@ -293,4 +254,13 @@ suspend fun listingCoverKey(token: String?, listingId: String): String? {
             .firstOrNull { !it.stored_key.isNullOrBlank() }
             ?.stored_key
     }.getOrNull()
+}
+
+internal suspend fun listingCovers(token: String?, listings: List<MarketListing>) = coroutineScope {
+    val requests = Semaphore(4)
+    listings.map { listing ->
+        async {
+            listing._id to requests.withPermit { listingCoverKey(token, listing._id) }
+        }
+    }.awaitAll().toMap()
 }

@@ -69,7 +69,6 @@ fun AuthScreen(onAuthed: (String) -> Unit) {
     var resendIn by remember { mutableStateOf(0) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
-    var devHint by remember { mutableStateOf("") }
 
     fun normalized() = "${countryCode.replace(" ", "")}${phone.filter { it.isDigit() }}"
 
@@ -134,7 +133,6 @@ fun AuthScreen(onAuthed: (String) -> Unit) {
                 .setCallbacks(callbacks)
             if (forceResend) resendToken?.let { builder.setForceResendingToken(it) }
             PhoneAuthProvider.verifyPhoneNumber(builder.build())
-            devHint = "OTP goes to $fullPhone (Firebase SMS or instant verification)."
         } catch (e: Exception) {
             loading = false
             error = "Phone sign-in unavailable: ${e.message}"
@@ -242,7 +240,7 @@ fun AuthScreen(onAuthed: (String) -> Unit) {
 
             if (step == "phone") {
                 Text(
-                    "Insert your phone number to continue",
+                    "Enter your phone number to continue",
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.align(Alignment.Start)
                 )
@@ -359,10 +357,6 @@ fun AuthScreen(onAuthed: (String) -> Unit) {
                 }
             }
 
-            if (devHint.isNotEmpty()) {
-                Text(devHint, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.padding(top = 12.dp))
-            }
             if (error.isNotEmpty()) {
                 Text(error, color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 12.dp))
@@ -376,7 +370,7 @@ fun AuthScreen(onAuthed: (String) -> Unit) {
                 HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
             }
             GoogleButton(onClick = { googleLauncher.launch(googleClient.signInIntent) })
-            TextButton(
+            if (step != "email") TextButton(
                 onClick = { step = "email"; error = ""; otp = "" },
                 modifier = Modifier.padding(top = 2.dp)
             ) {
@@ -390,12 +384,7 @@ fun AuthScreen(onAuthed: (String) -> Unit) {
                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.4f),
                 modifier = Modifier.align(Alignment.CenterHorizontally)
             )
-            Text(
-                "Backend: ${ApiClient.baseUrl} — tokens via /auth/firebase",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.3f),
-                modifier = Modifier.padding(top = 8.dp, bottom = 32.dp)
-            )
+
         }
     }
 }

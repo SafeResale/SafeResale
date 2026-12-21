@@ -83,6 +83,13 @@ data class VerifyPaymentReq(val razorpay_payment_id: String, val razorpay_order_
 data class DisputeReq(val reason: String, val details: String? = null)
 data class VerifyOtpReq(val otp: String)
 data class FcmTokenReq(val fcm_token: String, val device_info: String? = null)
+data class VehicleRcLookupReq(
+    val registration_no: String,
+    val category: String? = null,
+    val brand: String? = null,
+    val model: String? = null,
+    val listing_id: String? = null
+)
 
 
 data class ChatSendReq(
@@ -110,6 +117,7 @@ interface ApiService {
     @POST("listings/create-draft") suspend fun createDraft(@Body b: DraftReq, @Header("Authorization") auth: String): Map<String, Any>
     @POST("listings/{id}/upload-token") suspend fun uploadToken(@Path("id") id: String, @Body b: UploadTokenReq, @Header("Authorization") auth: String): Map<String, Any>
     @POST("listings/{id}/confirm-upload") suspend fun confirmUpload(@Path("id") id: String, @Body b: ConfirmReq, @Header("Authorization") auth: String): Map<String, Any>
+    @POST("listings/vehicle-rc-lookup") suspend fun vehicleRcLookup(@Body b: VehicleRcLookupReq, @Header("Authorization") auth: String): Map<String, Any>
     @GET("listings/{id}/images") suspend fun listImages(@Path("id") id: String, @Header("Authorization") auth: String): List<Map<String, Any>>
     @GET("listings/{id}/latest-scores") suspend fun latestScores(@Path("id") id: String, @Header("Authorization") auth: String): Map<String, Any>
     @POST("listings/{id}/run-vision") suspend fun runVision(@Path("id") id: String, @Header("Authorization") auth: String): Map<String, Any>
@@ -126,7 +134,7 @@ interface ApiService {
     @GET("catalog/search") suspend fun searchCatalog(@Query("q") q: String, @Query("category") category: String? = null, @Query("limit") limit: Int = 15): Map<String, Any>
     @GET("catalog/{category}/brands") suspend fun catalogBrands(@Path("category") category: String): Map<String, Any>
     @GET("catalog/{category}/brands/{brand}/models") suspend fun catalogModels(@Path("category") category: String, @Path("brand") brand: String): Map<String, Any>
-    @GET("listings") suspend fun listings(@Query("category") category: String?, @Query("page") page: Int, @Query("page_size") pageSize: Int, @Header("Authorization") auth: String): ListingsResponse
+    @GET("listings") suspend fun listings(@Query("category") category: String?, @Query("page") page: Int, @Query("page_size") pageSize: Int, @Header("Authorization") auth: String, @Query("search") search: String, @Query("sort") sort: String): ListingsResponse
     @GET("listings/my") suspend fun myListings(@Header("Authorization") auth: String): ListingsResponse
     @GET("listings/categories") suspend fun categories(): List<MarketCategory>
     @GET("listings/{id}") suspend fun listing(@Path("id") id: String, @Header("Authorization") auth: String): ListingResponse
@@ -147,6 +155,8 @@ interface ApiService {
 
     // ── Chat (polling) ──
     @POST("chat/listings/{id}/send") suspend fun chatSend(@Path("id") id: String, @Body b: ChatSendReq, @Header("Authorization") auth: String): Map<String, Any>
+    @POST("chat/messages/{id}/accept-offer") suspend fun chatAcceptOffer(@Path("id") id: String, @Header("Authorization") auth: String): Map<String, Any>
+    @POST("chat/messages/{id}/reject-offer") suspend fun chatRejectOffer(@Path("id") id: String, @Header("Authorization") auth: String): Map<String, Any>
     @GET("chat") suspend fun chatThreads(@Header("Authorization") auth: String): Map<String, Any>
     @GET("chat/listings/{id}/messages") suspend fun chatMessages(@Path("id") id: String, @Query("page") page: Int, @Query("page_size") pageSize: Int, @Query("with") withUser: String?, @Header("Authorization") auth: String): Map<String, Any>
     @POST("chat/block/{userId}") suspend fun chatBlock(@Path("userId") userId: String, @Header("Authorization") auth: String): Map<String, Any>
@@ -172,7 +182,7 @@ interface ApiService {
 
 object ApiClient {
     private const val TAG = "ApiClient"
-    private val log = HttpLoggingInterceptor().apply { level = HttpLoggingInterceptor.Level.BODY }
+    private val log = HttpLoggingInterceptor().apply { level = if (BuildConfig.DEBUG) HttpLoggingInterceptor.Level.BASIC else HttpLoggingInterceptor.Level.NONE }
 
     /** Backend root. Real devices reach the dev machine over Wi-Fi (LAN IP);
      * emulators use the host loopback 10.0.2.2. */
@@ -196,6 +206,9 @@ object ApiClient {
         val interceptor = AuthInterceptor(appContext.applicationContext)
         authInterceptor = interceptor
         http = OkHttpClient.Builder()
+            .connectTimeout(45, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(45, java.util.concurrent.TimeUnit.SECONDS)
+            .writeTimeout(45, java.util.concurrent.TimeUnit.SECONDS)
             .addInterceptor(interceptor)
             .addInterceptor(log)
             .build()
@@ -225,11 +238,17 @@ object ApiClient {
     }
 
     /** Reverse-geocode via OSM Nominatim (no API key). Returns a display address. */
+    // Public geocoding must never inherit API credentials or body logging.
+    private val geocoder = OkHttpClient.Builder()
+        .callTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+        .retryOnConnectionFailure(false)
+        .build()
+
     suspend fun reverseGeocode(lat: Double, lon: Double): String? = withContext(Dispatchers.IO) {
         val url = "https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=$lat&lon=$lon&accept-language=en"
         try {
             val req = Request.Builder().url(url).header("User-Agent", "SafeResale/1.0 (android)").build()
-            http!!.newCall(req).execute().use { resp ->
+            geocoder.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext null
                 val text = resp.body?.string() ?: return@withContext null
                 val obj = org.json.JSONObject(text)

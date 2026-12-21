@@ -3,6 +3,7 @@ package com.saferesale.app.domain.model
 data class MarketListing(
     val _id: String = "",
     val seller_id: String = "",
+    val seller_name: String? = null,
     val category: String = "",
     val title: String = "",
     val price: Double = 0.0,
@@ -16,6 +17,7 @@ data class MarketListing(
     val notes: String? = null,
     val registration_no: String? = null,
     val compliance: Map<String, Any>? = null,
+    val rc_verification: Map<String, Any>? = null,
     val status: String = "draft",
     val risk: MarketRisk? = null,
     val risk_band: String? = null,
@@ -174,6 +176,7 @@ data class ChatMessage(
     val sender_id: String = "",
     val message: String = "",
     val offer_price: Double? = null,
+    val offer_status: String? = null,
     val created_at: Double = 0.0,
     val type: String = "text",
     val read: Boolean = false,

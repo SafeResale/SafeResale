@@ -197,7 +197,9 @@ def identify_item(
     """Execute evidence-based identification for a listing."""
     images = images or []
     detections = detections or []
-    category = (listing.get("category") or "mobile").lower()
+    category = (listing.get("category") or "mobile").lower().strip()
+    is_device = category in ("mobile", "laptop", "tablet", "phone", "smartphone")
+    is_vehicle = any(v in category for v in ("bike", "car", "vehicle", "scooter", "motorcycle", "auto", "scooty", "bicycle", "two-wheeler", "four-wheeler"))
     declared_brand = (listing.get("brand") or "").strip()
     declared_model = (listing.get("model") or "").strip()
     title = (listing.get("title") or "").strip()
@@ -459,27 +461,45 @@ def identify_item(
 
     if not verified_brand or not verified_model or verification_status in ("unverified", "seller_declared_unverified"):
         needs_clarification = True
-        clarification_prompt = (
-            "We could not independently confirm the exact brand and model from exterior photos. "
-            "Please run the SafeResale Diagnosis app on this device, or confirm model details from device settings."
-        )
+        if is_device:
+            clarification_prompt = (
+                "We could not independently confirm the exact brand and model from exterior photos. "
+                "Please run the SafeResale Diagnosis app on this device, or confirm model details from device settings."
+            )
+        elif is_vehicle:
+            clarification_prompt = (
+                "Vehicle model identity is based on seller declaration and exterior photos. "
+                "An on-site physical inspection will verify the Registration Certificate (RC), Chassis, and Engine number."
+            )
+        else:
+            clarification_prompt = (
+                "Item model identity is based on seller declaration. "
+                "An on-site inspection will verify hallmarks, serial numbers, and condition."
+            )
     elif discrepancies:
         needs_clarification = True
         clarification_prompt = f"Conflicting information detected: {'; '.join(discrepancies)}. Please verify before proceeding."
 
     # 6. Specifications & Missing Info Guard
-    # Note: We NEVER invent storage, battery health, RAM, or age if not verified.
-    storage = listing.get("storage") or listing.get("attributes", {}).get("storage")
-    if storage:
-        estimates.append(f"Storage capacity: {storage} (seller declared)")
-    else:
-        unknown_info.append("Storage capacity not confirmed.")
+    if is_device:
+        storage = listing.get("storage") or listing.get("attributes", {}).get("storage")
+        if storage:
+            estimates.append(f"Storage capacity: {storage} (seller declared)")
+        else:
+            unknown_info.append("Storage capacity not confirmed.")
 
-    battery = listing.get("battery_health") or listing.get("attributes", {}).get("battery_health")
-    if battery:
-        estimates.append(f"Battery health: {battery} (seller declared)")
-    else:
-        unknown_info.append("Battery health not confirmed.")
+        battery = listing.get("battery_health") or listing.get("attributes", {}).get("battery_health")
+        if battery:
+            estimates.append(f"Battery health: {battery} (seller declared)")
+        else:
+            unknown_info.append("Battery health not confirmed.")
+    elif is_vehicle:
+        reg = listing.get("registration_no") or listing.get("attributes", {}).get("registration_no")
+        if reg:
+            estimates.append(f"Registration number: {reg} (seller declared)")
+        odo = listing.get("odometer") or listing.get("attributes", {}).get("odometer")
+        if odo:
+            estimates.append(f"Odometer: {odo} km (seller declared)")
 
     return {
         "category": category,

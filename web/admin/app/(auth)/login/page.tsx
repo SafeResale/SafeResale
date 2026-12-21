@@ -17,8 +17,12 @@ export default function LoginPage() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
-  function redirect(userRole?: string) {
-    if (userRole === "inspector") {
+  function redirect(user?: any) {
+    const role = typeof user === "string" ? user : user?.role;
+    const roles = Array.isArray(user?.roles) ? user.roles : [];
+    if (roles.includes("admin") || role === "admin") {
+      window.location.href = "/dashboard";
+    } else if (role === "inspector" || roles.includes("inspector")) {
       window.location.href = "/inspections";
     } else {
       window.location.href = "/dashboard";
@@ -28,7 +32,7 @@ export default function LoginPage() {
   async function exchangeIdToken(idToken: string) {
     const data = await post("/auth/firebase", { id_token: idToken });
     storeTokens(data);
-    redirect(data?.user?.role);
+    redirect(data?.user);
   }
 
   async function onEmailLogin(e: React.FormEvent) {
@@ -43,7 +47,7 @@ export default function LoginPage() {
       } else {
         const data = await post("/auth/login", { email, password });
         storeTokens(data);
-        redirect(data?.user?.role);
+        redirect(data?.user);
       }
     } catch (ex: any) {
       setErr(ex?.message || String(ex));

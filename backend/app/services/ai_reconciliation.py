@@ -39,6 +39,9 @@ def reconcile_assessment(
 
     # 1. Product Identity through Evidence-Based Item Identification
     identity = identify_item(listing, images=images, detections=detections, diagnostic=diagnostic)
+    cat = str(listing.get("category") or identity.get("category") or "mobile").lower().strip()
+    is_device = cat in ("mobile", "laptop", "tablet", "phone", "smartphone")
+    is_vehicle = any(v in cat for v in ("bike", "car", "vehicle", "scooter", "motorcycle", "auto", "scooty", "bicycle", "two-wheeler", "four-wheeler"))
 
     # 2. Image Quality & Authenticity Gates
     unreliable_image_ids = set()
@@ -100,44 +103,54 @@ def reconcile_assessment(
     discrepancies: List[str] = list(identity.get("discrepancies", []))
     hardware_tested = diagnostic is not None and not diagnostic.get("error") and diagnostic.get("score") is not None
 
-    if hardware_tested:
-        diag_score = int(diagnostic.get("score", 0))
-        tests = diagnostic.get("tests") or []
-        passed_tests = [t.get("id") or t.get("name") for t in tests if isinstance(t, dict) and t.get("status") in ("passed", "pass")]
-        failed_tests = [t.get("id") or t.get("name") for t in tests if isinstance(t, dict) and t.get("status") in ("failed", "fail")]
+    if is_device:
+        if hardware_tested:
+            diag_score = int(diagnostic.get("score", 0))
+            tests = diagnostic.get("tests") or []
+            passed_tests = [t.get("id") or t.get("name") for t in tests if isinstance(t, dict) and t.get("status") in ("passed", "pass")]
+            failed_tests = [t.get("id") or t.get("name") for t in tests if isinstance(t, dict) and t.get("status") in ("failed", "fail")]
 
-        # Functional vs Cosmetic Screen Reconciliation
-        screen_crack_visual = any(d["label"] in ("crack", "screen_damage", "broken_screen") for d in verified_defects)
-        touch_test_passed = "touch" in passed_tests or "display" in passed_tests
+            # Functional vs Cosmetic Screen Reconciliation
+            screen_crack_visual = any(d["label"] in ("crack", "screen_damage", "broken_screen") for d in verified_defects)
+            touch_test_passed = "touch" in passed_tests or "display" in passed_tests
 
-        if screen_crack_visual and touch_test_passed:
-            reconciliation_note = (
-                "Visual surface damage (crack/scratch) detected on screen exterior, "
-                "but internal display and touch digitizer passed hardware diagnostics (digitizer and touch display hardware are functionally intact)."
-            )
-        elif screen_crack_visual and not touch_test_passed:
-            reconciliation_note = "Confirmed screen defect: visual crack corroborated by touch/display hardware failure."
+            if screen_crack_visual and touch_test_passed:
+                reconciliation_note = (
+                    "Visual surface damage (crack/scratch) detected on screen exterior, "
+                    "but internal display and touch digitizer passed hardware diagnostics (digitizer and touch display hardware are functionally intact)."
+                )
+            elif screen_crack_visual and not touch_test_passed:
+                reconciliation_note = "Confirmed screen defect: visual crack corroborated by touch/display hardware failure."
+            else:
+                reconciliation_note = "Display visual condition and hardware diagnostics are consistent."
+
+            device_health = {
+                "diagnostics_performed": True,
+                "score": diag_score,
+                "passed_tests": passed_tests,
+                "failed_tests": failed_tests,
+                "hardware_status": "fully_functional" if diag_score >= 80 else ("functional_with_issues" if diag_score >= 50 else "defective"),
+                "display_reconciliation": reconciliation_note,
+                "device_telemetry": diagnostic.get("device") or {},
+            }
         else:
-            reconciliation_note = "Display visual condition and hardware diagnostics are consistent."
-
-        device_health = {
-            "diagnostics_performed": True,
-            "score": diag_score,
-            "passed_tests": passed_tests,
-            "failed_tests": failed_tests,
-            "hardware_status": "fully_functional" if diag_score >= 80 else ("functional_with_issues" if diag_score >= 50 else "defective"),
-            "display_reconciliation": reconciliation_note,
-            "device_telemetry": diagnostic.get("device") or {},
-        }
+            device_health = {
+                "diagnostics_performed": False,
+                "score": None,
+                "passed_tests": [],
+                "failed_tests": [],
+                "status_message": "Device has not been tested. Hardware and internal components have not been independently verified.",
+                "hardware_status": "untested",
+            }
     else:
-        # Strictly explicit when diagnosis is missing (never fabricate)
         device_health = {
             "diagnostics_performed": False,
+            "not_applicable": True,
             "score": None,
             "passed_tests": [],
             "failed_tests": [],
-            "status_message": "Device has not been tested. Hardware and internal components have not been independently verified.",
-            "hardware_status": "untested",
+            "status_message": "Automated hardware diagnostics not applicable for this category.",
+            "hardware_status": "n/a",
         }
 
     # 5. Check Contradictions with Seller Claims
@@ -151,10 +164,20 @@ def reconcile_assessment(
     if ai_generated_images:
         discrepancies.append(f"Authenticity alert: {len(ai_generated_images)} image(s) flagged as AI-generated.")
 
+    rc_ver = listing.get("rc_verification") or {}
+    ai_rc = rc_ver.get("ai_analysis") or {}
+    rc_verified = bool(ai_rc.get("verified"))
+
     # 6. Unverified Claims
     unverified_claims: List[str] = []
-    if not hardware_tested:
+    if is_device and not hardware_tested:
         unverified_claims.append("Hardware functionality (battery, sensors, camera, wireless) is unverified.")
+    elif is_vehicle and rc_verified:
+        unverified_claims.append("Mechanical engine and gearbox condition pending physical meetup inspection (Parivahan RC authenticated).")
+    elif is_vehicle and not listing.get("inspection_id"):
+        unverified_claims.append("Engine, mechanical condition and RTO legal documentation pending on-site inspection.")
+    elif not is_device and not listing.get("inspection_id"):
+        unverified_claims.append("Physical authenticity and working condition pending on-site inspection.")
     if identity.get("verification_status") != "confirmed_by_diagnostics":
         unverified_claims.append(f"Model identity '{identity.get('model') or 'Unknown'}' is based on seller claim.")
     for note in (listing.get("notes") or "").split("\n"):
@@ -167,7 +190,11 @@ def reconcile_assessment(
     cat_str = identity.get("category") or "electronics"
 
     assessment_parts = []
-    if identity.get("verification_status") == "confirmed_by_diagnostics":
+    if is_vehicle and rc_verified:
+        assessment_parts.append(ai_rc.get("overall_summary") or f"Parivahan RC verified for {brand_str} {model_str}.")
+        if ai_rc.get("discrepancies"):
+            discrepancies.extend(ai_rc.get("discrepancies"))
+    elif identity.get("verification_status") == "confirmed_by_diagnostics":
         assessment_parts.append(f"Verified {brand_str} {model_str} ({cat_str}) confirmed by hardware diagnostic telemetry.")
     else:
         assessment_parts.append(f"{brand_str} {model_str} ({cat_str}) declared by seller.")
@@ -178,12 +205,23 @@ def reconcile_assessment(
     else:
         assessment_parts.append("Visual inspection found no significant surface defects.")
 
-    if hardware_tested:
-        score = device_health.get("score")
-        status = device_health.get("hardware_status")
-        assessment_parts.append(f"Device health bench scored {score}/100 ({status}).")
+    if is_device:
+        if hardware_tested:
+            score = device_health.get("score")
+            status = device_health.get("hardware_status")
+            assessment_parts.append(f"Device health bench scored {score}/100 ({status}).")
+        else:
+            assessment_parts.append("Hardware diagnostics were not executed; internal components remain untested.")
+    elif is_vehicle:
+        if rc_verified:
+            rto_txt = ai_rc.get("registered_rto") or "RTO"
+            ins_txt = "active" if ai_rc.get("insurance_valid") else "expired"
+            fit_txt = "valid" if ai_rc.get("fitness_valid") else "expired"
+            assessment_parts.append(f"RTO documentation confirmed at {rto_txt} (Insurance: {ins_txt}, Fitness: {fit_txt}).")
+        else:
+            assessment_parts.append("On-site physical inspection verifies vehicle engine, transmission, body panels, and RTO documentation.")
     else:
-        assessment_parts.append("Hardware diagnostics were not executed; internal components remain untested.")
+        assessment_parts.append("On-site physical inspection verifies item condition, authenticity, and operational integrity.")
 
     if discrepancies:
         assessment_parts.append(f"Discrepancies noted: {'; '.join(discrepancies)}.")
@@ -193,7 +231,7 @@ def reconcile_assessment(
     # 8. Trust Badge Recommendation
     if ai_generated_images or (hardware_tested and device_health.get("hardware_status") == "defective"):
         trust_badge = "restricted"
-    elif discrepancies or not hardware_tested or identity.get("needs_clarification"):
+    elif discrepancies or (is_device and not hardware_tested) or identity.get("needs_clarification"):
         trust_badge = "review_passed" if not verified_defects else "inspection_pending"
     else:
         trust_badge = "verified"
@@ -215,6 +253,7 @@ def reconcile_assessment(
         "discrepancies": discrepancies,
         "needs_clarification": bool(identity.get("needs_clarification") or discrepancies),
         "clarification_prompt": identity.get("clarification_prompt") or (discrepancies[0] if discrepancies else None),
+        "rc_verification": rc_ver if rc_verified else None,
         "overall_assessment": overall_assessment,
         "trust_badge": trust_badge,
         "timestamp": time.time(),

@@ -18,12 +18,12 @@ object TokenStore {
         metaPrefs(ctx).edit().clear().apply()
     }
 
-    /** Returns true if the user has completed (or skipped) the seller KYC flow. */
-    fun kycDone(ctx: Context): Boolean = metaPrefs(ctx).getBoolean("kyc_done", false)
+    /** Returns true if the user has completed the seller KYC flow. */
+    fun kycDone(ctx: Context): Boolean = metaPrefs(ctx).getBoolean("kyc_submitted_v2", false)
 
     /** Call this once the user successfully submits the KYC form. */
     fun setKycDone(ctx: Context, verifiedName: String? = null) {
-        val editor = metaPrefs(ctx).edit().putBoolean("kyc_done", true)
+        val editor = metaPrefs(ctx).edit().putBoolean("kyc_submitted_v2", true)
         if (!verifiedName.isNullOrBlank()) {
             editor.putString("kyc_verified_name", verifiedName.trim())
         }

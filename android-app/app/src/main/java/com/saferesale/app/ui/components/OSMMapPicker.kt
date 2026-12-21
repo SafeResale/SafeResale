@@ -2,11 +2,14 @@ package com.saferesale.app.ui.components
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.graphics.drawable.BitmapDrawable
-import android.location.LocationManager
+import androidx.compose.material3.CircularProgressIndicator
+import com.google.android.gms.location.CurrentLocationRequest
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.CancellationException
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -37,91 +40,67 @@ import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Overlay
 
-/**
- * OpenStreetMap location picker (osmdroid, no API key).
- * Tap the map to drop a pin; the position is reported via onLocationChange.
- * A "use my location" button requests FINE_LOCATION permission on first use
- * and snaps the pin to the device GPS location (only on explicit tap — the
- * initial pin is never auto-overridden).
- */
+/** A null selection displays a map without sharing a default pickup pin. */
+@SuppressLint("MissingPermission")
 @Composable
 fun OSMMapPicker(
-    initialLat: Double,
-    initialLng: Double,
+    initialLat: Double?,
+    initialLng: Double?,
     onLocationChange: (Double, Double) -> Unit,
     modifier: Modifier = Modifier,
     readOnly: Boolean = false,
+    onLocating: (Boolean) -> Unit = {},
 ) {
     val ctx = LocalContext.current
-    val myLocation = remember { mutableStateOf<GeoPoint?>(null) }
     val markerRef = remember { arrayOfNulls<Marker>(1) }
-    val hasPermission = remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) ==
-                PackageManager.PERMISSION_GRANTED
-        )
+    val select by rememberUpdatedState(onLocationChange)
+    val locating by rememberUpdatedState(onLocating)
+    var request by remember { mutableStateOf<Int?>(null) }
+    var message by remember { mutableStateOf<String?>(null) }
+    fun startLookup() {
+        message = null
+        locating(true)
+        request = 1
     }
 
-    val fusedClient = remember { LocationServices.getFusedLocationProviderClient(ctx) }
+    val permissions = arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+    val permLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        if (grants.values.any { it }) startLookup()
+        else message = "Location denied. Tap the map or type an area."
+    }
 
-    fun fetchMyLocation() {
-        if (!hasPermission.value) return
-        @SuppressLint("MissingPermission")
+    LaunchedEffect(request) {
+        if (request == null) return@LaunchedEffect
+        val source = CancellationTokenSource()
         try {
-            // Try high accuracy first for correct pickup
-            val task = fusedClient.getCurrentLocation(
-                Priority.PRIORITY_HIGH_ACCURACY,
-                CancellationTokenSource().token,
-            )
-            task.addOnSuccessListener { loc ->
-                if (loc != null) {
-                    myLocation.value = GeoPoint(loc.latitude, loc.longitude)
+            val options = CurrentLocationRequest.Builder()
+                .setMaxUpdateAgeMillis(30_000L)
+                .setDurationMillis(6_000L)
+                .setPriority(Priority.PRIORITY_HIGH_ACCURACY)
+                .build()
+            val fix = withTimeoutOrNull(6500L) {
+                LocationServices.getFusedLocationProviderClient(ctx)
+                    .getCurrentLocation(options, source.token).await()
+            }
+            if (request != null) {
+                if (fix == null) {
+                    message = "No fix. Turn on location or tap the map."
                 } else {
-                    // null from fused — fallback to last known
-                    val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return@addOnSuccessListener
-                    val fallback = listOfNotNull(
-                        runCatching { lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) }.getOrNull(),
-                        runCatching { lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) }.getOrNull(),
-                        runCatching { lm.getLastKnownLocation(LocationManager.FUSED_PROVIDER) }.getOrNull(),
-                    ).maxByOrNull { it.time }
-                    fallback?.let { myLocation.value = GeoPoint(it.latitude, it.longitude) }
+                    select(fix.latitude, fix.longitude)
+                    message = if (fix.accuracy > 100f) "Approximate location. Tap to adjust." else null
                 }
             }
-            task.addOnFailureListener {
-                val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return@addOnFailureListener
-                val loc = listOfNotNull(
-                    runCatching { lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) }.getOrNull(),
-                    runCatching { lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) }.getOrNull(),
-                    runCatching { lm.getLastKnownLocation(LocationManager.FUSED_PROVIDER) }.getOrNull(),
-                ).maxByOrNull { it.time } ?: return@addOnFailureListener
-                myLocation.value = GeoPoint(loc.latitude, loc.longitude)
-            }
-            // Also immediately try lastKnown as fast path
-            val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-            lm?.let {
-                val last = listOfNotNull(
-                    runCatching { it.getLastKnownLocation(LocationManager.GPS_PROVIDER) }.getOrNull(),
-                    runCatching { it.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) }.getOrNull(),
-                ).maxByOrNull { f -> f.time }
-                // Only use fallback if fused hasn't returned quickly; set after 400ms if still null
-                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                    if (myLocation.value == null && last != null) myLocation.value = GeoPoint(last.latitude, last.longitude)
-                }, 400)
-            }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
-            val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
-            val loc = listOfNotNull(
-                runCatching { lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) }.getOrNull(),
-                runCatching { lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) }.getOrNull(),
-            ).maxByOrNull { it.time } ?: return
-            myLocation.value = GeoPoint(loc.latitude, loc.longitude)
+            message = "Location unavailable. Tap the map or type an area."
+        } finally {
+            source.cancel()
+            request = null
+            locating(false)
         }
-    }
-
-    val permLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        hasPermission.value = granted
     }
 
     fun placePin(map: MapView, geo: GeoPoint) {
@@ -152,10 +131,10 @@ fun OSMMapPicker(
                     setMultiTouchControls(true)
                     controller.setZoom(13.0)
                 }
-                val start = GeoPoint(initialLat, initialLng)
-                map.controller.setCenter(start)
-                placePin(map, start)
-                // Do NOT call onLocationChange with default (New Delhi) — wait for real My location or user tap
+                if (initialLat == null || initialLng == null) {
+                    map.controller.setZoom(4.0)
+                    map.controller.setCenter(GeoPoint(22.5, 79.0))
+                }
                 if (!readOnly) {
                     val tap = object : Overlay() {
                         override fun onSingleTapConfirmed(e: android.view.MotionEvent?, mapView: MapView?): Boolean {
@@ -165,9 +144,10 @@ fun OSMMapPicker(
                             } catch (_: Exception) {
                                 null
                             } ?: return false
-                            placePin(mapView, g)
-                            mapView.controller.setCenter(g)
-                            onLocationChange(g.latitude, g.longitude)
+                            request = null
+                            locating(false)
+                            message = null
+                            select(g.latitude, g.longitude)
                             return true
                         }
                     }
@@ -176,34 +156,44 @@ fun OSMMapPicker(
                 map
             },
             update = { map ->
-                myLocation.value?.let { p ->
-                    placePin(map, p)
-                    map.controller.setCenter(p)
-                    onLocationChange(p.latitude, p.longitude)
+                val old = markerRef[0]?.position
+                if (initialLat == null || initialLng == null) {
+                    markerRef[0]?.let { map.overlays.remove(it); map.invalidate() }
+                    markerRef[0] = null
+                } else if (old?.latitude != initialLat || old?.longitude != initialLng) {
+                    val point = GeoPoint(initialLat, initialLng)
+                    placePin(map, point)
+                    if (map.zoomLevelDouble < 13.0) map.controller.setZoom(15.0)
+                    map.controller.setCenter(point)
                 }
-            }
+            },
+            onRelease = { it.onDetach() }
         )
         if (!readOnly) {
+            message?.let {
+                Surface(Modifier.align(Alignment.BottomCenter), color = MaterialTheme.colorScheme.surface) {
+                    Text(it, Modifier.padding(8.dp), style = MaterialTheme.typography.bodySmall)
+                }
+            }
             Surface(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(8.dp)
-                    .clickable {
-                        if (hasPermission.value) {
-                            fetchMyLocation()
-                        } else {
-                            permLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
-                        }
+                    .clickable(enabled = request == null) {
+                        if (permissions.any { ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED }) {
+                            startLookup()
+                        } else permLauncher.launch(permissions)
                     },
                 shape = RoundedCornerShape(10.dp),
                 tonalElevation = 3.dp,
                 shadowElevation = 2.dp,
-                color = Color.White,
+                color = MaterialTheme.colorScheme.surface,
             ) {
                 Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.MyLocation, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                    if (request != null) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    else Icon(Icons.Default.MyLocation, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("My location", style = MaterialTheme.typography.labelMedium)
+                    Text(if (request != null) "Locating..." else "My location", style = MaterialTheme.typography.labelMedium)
                 }
             }
         }

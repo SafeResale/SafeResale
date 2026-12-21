@@ -67,11 +67,12 @@ fun ProfileScreen(
     var showLogoutDialog by remember { mutableStateOf(false) }
 
     val cachedKycName = remember { TokenStore.getKycName(ctx) }
-    val isKycDone = remember { TokenStore.kycDone(ctx) }
+    var isKycDone by remember(token) { mutableStateOf(false) }
 
     LaunchedEffect(token) {
         val p = runCatching { MarketplaceRepository.profile(token) }.getOrNull()
         if (p != null) {
+            isKycDone = p.kyc_status == "approved"
             val resolvedName = p.name.ifBlank { cachedKycName.orEmpty() }
             profileState = ProfileDisplay(p.id, p.email ?: p.phone, resolvedName, p.verified || isKycDone)
             name = resolvedName
@@ -145,20 +146,6 @@ fun ProfileScreen(
                         color = if (isKycDone) ActivateGreen else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f)
                     )
-                    QuickStatCard(
-                        title = "Inspection",
-                        value = "18-Point CoreV",
-                        icon = Icons.Default.Shield,
-                        color = TerritoryAccent,
-                        modifier = Modifier.weight(1f)
-                    )
-                    QuickStatCard(
-                        title = "Trust Status",
-                        value = "Certified",
-                        icon = Icons.Default.Security,
-                        color = ActivateGreen,
-                        modifier = Modifier.weight(1f)
-                    )
                 }
             }
 
@@ -168,7 +155,7 @@ fun ProfileScreen(
                     ModernMenuTile(
                         icon = Icons.Default.PostAdd,
                         title = "Post a New Ad",
-                        subtitle = "List a device with 18-point verification",
+                        subtitle = "List any pre-owned item with AI verification",
                         tint = TerritoryAccent,
                         onClick = onNewCheck
                     )
@@ -199,7 +186,7 @@ fun ProfileScreen(
                     ModernMenuTile(
                         icon = Icons.Default.Verified,
                         title = "DigiLocker KYC Status",
-                        subtitle = if (isKycDone) "Legal ID verified with Government Database" else "Verify legal identity to unlock seller badge",
+                        subtitle = if (isKycDone) "Seller verification approved" else "Verify legal identity to unlock seller badge",
                         tint = if (isKycDone) ActivateGreen else TerritoryAccent,
                         onClick = {
                             scope.launch {
@@ -414,7 +401,7 @@ private fun ModernProfileHeroCard(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(18.dp),
+            modifier = Modifier.fillMaxWidth().padding(18.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
@@ -452,7 +439,7 @@ private fun ModernProfileHeroCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            if (isKycDone || profileState?.verified == true) {
+            if (isKycDone) {
                 Spacer(Modifier.height(10.dp))
                 Surface(
                     color = ActivateGreen.copy(alpha = 0.12f),

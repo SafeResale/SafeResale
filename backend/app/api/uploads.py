@@ -81,21 +81,10 @@ async def confirm_upload(listing_id: str, body: ConfirmReq, request: Request, us
         h.update(p.read_bytes())
         sha = h.hexdigest()
         try:
-            import sys
-            sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "ml" / "m6_image_quality" / "scripts"))
-            from common import analyze_image_quality  # type: ignore
-            server_quality = analyze_image_quality(str(p))
-            # merge client + server: server is source of truth
-            merged_quality = {**(body.quality or {}), "server": server_quality, "passed": server_quality["passed"]}
-        except ImportError:
-            # cv2 unavailable in this process (backend on Windows, models in WSL)
-            try:
-                from app.services.image_quality import server_quality_for_image
-                server_quality = server_quality_for_image(str(p), body.stored_key)
-                merged_quality = {**(body.quality or {}), "server": server_quality, "passed": server_quality["passed"]}
-            except Exception as e:
-                server_quality = {"error": str(e), "passed": True}
-                merged_quality = body.quality
+            from app.services.image_quality import server_quality_for_image
+            server_quality = server_quality_for_image(str(p), body.stored_key, client_fallback=body.quality)
+            passed = bool(server_quality.get("passed", True))
+            merged_quality = {**(body.quality or {}), "server": server_quality, "passed": passed}
         except Exception as e:
             server_quality = {"error": str(e), "passed": True}
             merged_quality = body.quality

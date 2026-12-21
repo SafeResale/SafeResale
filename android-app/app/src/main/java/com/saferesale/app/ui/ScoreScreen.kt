@@ -13,6 +13,9 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -46,7 +49,7 @@ import kotlinx.coroutines.launch
  * latest-scores display.
  */
 @Composable
-fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile", onDone: () -> Unit) {
+fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile", onDone: () -> Unit, onRetakePhotos: (() -> Unit)? = null) {
     val ctx = LocalContext.current
     var phase by remember { mutableStateOf("Starting…") }
     var vision by remember { mutableStateOf<Map<String, Any>?>(null) }
@@ -65,7 +68,12 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
             try {
                 val auth = "Bearer $token"
                 phase = "1/4 Running vision (defects + condition)…"
-                vision = ApiClient.service.runVision(listingId, auth)
+                vision = try {
+                    ApiClient.service.runVision(listingId, auth)
+                } catch (ve: Exception) {
+                    android.util.Log.w("ScoreScreen", "runVision skipped or timed out: ${ve.message}")
+                    null
+                }
                 phase = "2/4 Computing risk…"
                 risk = ApiClient.service.computeRisk(listingId, auth)
                 phase = "3/4 Fetching synced results…"
@@ -124,14 +132,50 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
     val submissionUrl = (listingState as? ApiState.Success)?.data?.submission_url
     val clipboard = LocalClipboardManager.current
 
-    Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState())) {
-        Text("Device score", style = MaterialTheme.typography.headlineMedium)
-        Text("Listing ${listingId?.take(8)}…", style = MaterialTheme.typography.bodySmall)
+    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp).verticalScroll(rememberScrollState())) {
+        val scoreHeading = if (category in DIAGNOSTIC_CATEGORIES) "Device score" else "Listing score"
+        Text(scoreHeading, style = MaterialTheme.typography.headlineMedium)
+
         Spacer(Modifier.height(8.dp))
-        Text(phase, style = MaterialTheme.typography.bodyMedium)
+        if (phase != "Done") Text(phase, style = MaterialTheme.typography.bodyMedium)
         if (error.isNotEmpty()) {
-            Text(error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
-            Button(onClick = { run() }, enabled = !running, modifier = Modifier.padding(top = 8.dp)) { Text("Retry") }
+            Spacer(Modifier.height(8.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "Verification Issue",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = { run() },
+                        enabled = !running,
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Retry Verification")
+                    }
+                }
+            }
         }
 
         // Aggregate bench score
@@ -184,7 +228,7 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
         Card(Modifier.fillMaxWidth().padding(top = 4.dp)) {
             Column(Modifier.padding(16.dp)) {
                 Text("Photos & vision", style = MaterialTheme.typography.titleMedium)
-                Text("Photos: ${images["count"] ?: 0}/8 angles (${((images["angles"] as? List<*>) ?: emptyList<Any>()).size} covered — 6 required, 45° optional)")
+                Text("Photos: ${(images["count"] as? Number)?.toInt() ?: 0}/8 angles (${((images["angles"] as? List<*>) ?: emptyList<Any>()).size} covered — 6 required, 45° optional)")
                 Text("Condition: ${condition["class"] ?: condition["label"] ?: "…"}")
             }
         }
@@ -198,14 +242,16 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
 
             Card(
                 Modifier.fillMaxWidth().padding(top = 12.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f))
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
             ) {
                 Column(Modifier.padding(16.dp)) {
-                    Text("AI Verification & Reconciliation", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("Product assessment", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(6.dp))
                     if (identity != null) {
                         Text(
-                            "Identity: ${identity["brand"] ?: "Unknown"} ${identity["model"] ?: "Unknown"} (${identity["verification_status"]})",
+                            listOfNotNull(identity["brand"], identity["model"])
+                                .filterNot { it.toString().equals("unknown", true) }
+                                .joinToString(" ").ifBlank { "Model unconfirmed" },
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -235,11 +281,17 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
         if (risk != null) {
             Card(Modifier.fillMaxWidth().padding(top = 12.dp)) {
                 Column(Modifier.padding(16.dp)) {
+                    val isDeviceCategory = category.trim().lowercase() in DIAGNOSTIC_CATEGORIES
                     Text("Risk", style = MaterialTheme.typography.titleMedium)
                     Text("Adjusted: ${risk!!["adjusted_score"]}  (raw ${risk!!["raw_score"]})")
-                    Text("Physical: ${(strMap(risk!!["physical_risk"]))["score"]}  •  " +
-                        "Diagnostic: ${(strMap(risk!!["diagnostic_risk"]))["score"]}  •  " +
-                        "Behavioral: ${(strMap(risk!!["behavioral_risk"]))["score"]}")
+                    if (isDeviceCategory) {
+                        Text("Physical: ${(strMap(risk!!["physical_risk"]))["score"]}  •  " +
+                            "Diagnostic: ${(strMap(risk!!["diagnostic_risk"]))["score"]}  •  " +
+                            "Behavioral: ${(strMap(risk!!["behavioral_risk"]))["score"]}")
+                    } else {
+                        Text("Physical: ${(strMap(risk!!["physical_risk"]))["score"]}  •  " +
+                            "Behavioral: ${(strMap(risk!!["behavioral_risk"]))["score"]}")
+                    }
                 }
             }
         }
@@ -285,19 +337,65 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
                         )
                     }
 
-                    if (badge != null) {
+                    if (badge != null && badge != "restricted") {
                         Spacer(Modifier.height(4.dp))
                         Text("Trust Badge: $badge", style = MaterialTheme.typography.labelMedium)
                     }
 
+                    val hasDuplicateImages = hardStops.any {
+                        val m = it as? Map<*, *>
+                        m?.get("code") == "HARD_DUPLICATE_IMAGES" || it.toString().contains("HARD_DUPLICATE_IMAGES")
+                    }
+
                     if (hardStops.isNotEmpty()) {
                         Spacer(Modifier.height(8.dp))
-                        hardStops.forEach {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Block, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(it.toString(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        hardStops.forEach { item ->
+                            val map = item as? Map<*, *>
+                            val code = map?.get("code")?.toString() ?: ""
+                            val rawMsg = map?.get("message")?.toString() ?: item.toString()
+                            val cleanTitle = when (code) {
+                                "HARD_DUPLICATE_IMAGES" -> "Duplicate Photos Detected"
+                                "HARD_CRITICAL_DEFECT" -> "Critical Defect Detected"
+                                "HARD_INVALID_PRICE" -> "Invalid Price"
+                                "HARD_INVALID_YEAR" -> "Invalid Model Year"
+                                else -> rawMsg
                             }
+                            val cleanDesc = when (code) {
+                                "HARD_DUPLICATE_IMAGES" -> "The exact same image was uploaded for multiple required angles. SafeResale requires unique photos for each angle (front, back, sides) to verify item condition."
+                                "HARD_CRITICAL_DEFECT" -> "Severe liquid ingress or structural defect detected."
+                                "HARD_INVALID_PRICE" -> "Please provide a valid selling price greater than 0."
+                                else -> rawMsg
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                            ) {
+                                Column(Modifier.padding(10.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(cleanTitle, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelLarge)
+                                    }
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(cleanDesc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
+                                }
+                            }
+                        }
+                    }
+
+                    if (hasDuplicateImages && onRetakePhotos != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            onClick = onRetakePhotos,
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Re-take Required Photos", fontWeight = FontWeight.Bold)
                         }
                     }
 
@@ -334,13 +432,13 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
                                 Text(reason, style = MaterialTheme.typography.bodySmall)
                             }
                         }
-                    } else if (decision["reason_code"] != null) {
+                    } else if (status != "approved" && decision["reason_code"] != null) {
                         Spacer(Modifier.height(6.dp))
-                        Text("Reason: ${decision["reason_code"]}", style = MaterialTheme.typography.bodySmall)
+                        Text("Reason: ${decision["reason_code"].toString().replace('_', ' ').lowercase()}", style = MaterialTheme.typography.bodySmall)
                     }
 
                     // Actionable steps for seller to get listing approved
-                    if (actionableTips.isNotEmpty()) {
+                    if (status != "approved" && actionableTips.isNotEmpty()) {
                         Spacer(Modifier.height(12.dp))
                         Text("What you can do to resolve this:", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(6.dp))

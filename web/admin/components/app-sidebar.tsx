@@ -97,26 +97,31 @@ const inspectorNavGroups = [
 ]
 
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
-  const [user, setUser] = useState<{ name: string; email: string; avatar: string; role?: string }>({
+  const [user, setUser] = useState<{ name: string; email: string; avatar: string; role?: string; roles?: string[] }>({
     name: "User",
     email: "signed in",
     avatar: "",
     role: "admin",
+    roles: ["admin"],
   })
 
   useEffect(() => {
     const u: any = getSessionUser()
     if (u) {
+      const roles = Array.isArray(u.roles) ? u.roles : [];
+      const isAdmin = u.role === "admin" || roles.includes("admin");
       setUser({
-        name: u.name || u.displayName || (u.role === "inspector" ? "Inspector" : "Admin"),
+        name: u.name || u.displayName || (isAdmin ? "Admin" : "Inspector"),
         email: u.email || "signed in",
         avatar: u.avatar || "",
-        role: u.role || "admin",
+        role: u.role || (isAdmin ? "admin" : "inspector"),
+        roles: roles,
       })
     }
   }, [])
 
-  const isInspector = user.role === "inspector"
+  const isAdmin = user.role === "admin" || user.roles?.includes("admin")
+  const isInspector = !isAdmin && (user.role === "inspector" || user.roles?.includes("inspector"))
   const currentNav = isInspector ? inspectorNavGroups : navGroups
 
   return (

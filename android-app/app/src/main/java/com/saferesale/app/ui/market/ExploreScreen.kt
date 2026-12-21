@@ -75,43 +75,32 @@ fun ExploreScreen(
 
     suspend fun loadPage(p: Int, append: Boolean) {
         try {
-            val resp = MarketplaceRepository.listings(token, selectedCategory, p, 12)
-            val newCovers = resp.items.associate { it._id to listingCoverKey(token, it._id) }
-            items = if (append) items + resp.items else resp.items
+            val resp = MarketplaceRepository.listings(token, selectedCategory, p, 12, query.trim(), sort.name.lowercase())
+            val newCovers = listingCovers(token, resp.items)
+            items = if (append) (items + resp.items).distinctBy { it._id } else resp.items
             covers = covers + newCovers
             total = resp.total
             page = resp.page
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
-            if (!append && items.isEmpty()) error = e.message ?: "Network error"
+            error = e.message ?: "Network error"
         }
     }
 
-    LaunchedEffect(selectedCategory, reloadKey) {
+    LaunchedEffect(token, selectedCategory, reloadKey, query, sort) {
+        loadingMore = false
         loading = true
         error = null
         items = emptyList()
         covers = emptyMap()
         listState.scrollToItem(0)
+        if (query.isNotBlank()) kotlinx.coroutines.delay(300)
         loadPage(1, append = false)
         loading = false
     }
 
-    val filtered = remember(items, query, sort) {
-        var list = items
-        val q = query.trim()
-        if (q.isNotEmpty()) {
-            list = list.filter {
-                it.title.contains(q, ignoreCase = true) ||
-                    (it.brand?.contains(q, ignoreCase = true) == true) ||
-                    (it.model?.contains(q, ignoreCase = true) == true)
-            }
-        }
-        when (sort) {
-            MarketSort.NEWEST -> list.sortedByDescending { it.created_at ?: 0.0 }
-            MarketSort.PRICE_LOW -> list.sortedBy { it.price }
-            MarketSort.PRICE_HIGH -> list.sortedByDescending { it.price }
-        }
-    }
+    val filtered = items
 
     val nearEnd by remember {
         derivedStateOf {
@@ -121,11 +110,14 @@ fun ExploreScreen(
         }
     }
 
-    LaunchedEffect(nearEnd, loadingMore, page, items.size, total) {
-        if (nearEnd && !loadingMore && items.isNotEmpty() && items.size < total) {
+    LaunchedEffect(token, selectedCategory, reloadKey, query, sort, nearEnd, loading, page, total, error) {
+        if (nearEnd && !loading && error == null && page * 12 < total) {
             loadingMore = true
-            loadPage(page + 1, append = true)
-            loadingMore = false
+            try {
+                loadPage(page + 1, append = true)
+            } finally {
+                loadingMore = false
+            }
         }
     }
 
@@ -133,8 +125,8 @@ fun ExploreScreen(
         topBar = {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 3.dp,
-                tonalElevation = 2.dp,
+                shadowElevation = 0.dp,
+                tonalElevation = 0.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -275,7 +267,7 @@ fun ExploreScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (loading && items.isEmpty()) "Searching verified listings..." else "${filtered.size} items found",
+                            text = if (loading && items.isEmpty()) "Searching verified listings..." else if (items.size == 1) "1 result" else "${items.size} results loaded",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontWeight = FontWeight.Medium
@@ -383,6 +375,11 @@ fun ExploreScreen(
                 }
             }
 
+            if (error != null && items.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    ErrorBox(error ?: "Could not load more items") { error = null }
+                }
+            }
             if (loadingMore) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Box(

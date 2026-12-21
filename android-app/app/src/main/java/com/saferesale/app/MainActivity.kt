@@ -77,7 +77,7 @@ import kotlinx.coroutines.launch
  *  hardware bench is meaningful. Every other category (books, furniture,
  *  bicycle, sports, toys, instruments, vehicles…) skips diagnostics entirely. */
 val DIAGNOSTIC_CATEGORIES = setOf(
-    "mobile", "laptop", "electronics", "camera", "gaming", "appliance", "accessory",
+    "mobile", "laptop", "tablet", "phone", "smartphone",
 )
 
 
@@ -189,7 +189,7 @@ class MainActivity : ComponentActivity(), PaymentResultWithDataListener {
                                 val effectiveCat = cat.ifBlank { "mobile" }
                                 val route = when (step) {
                                     "capture" -> "capture/$id/$effectiveCat"
-                                    "diagnose" -> "diagnose/$id/$effectiveCat"
+                                    "diagnose" -> if (effectiveCat.lowercase() in DIAGNOSTIC_CATEGORIES) "diagnose/$id/$effectiveCat" else "score/$id/$effectiveCat"
                                     else -> "score/$id/$effectiveCat"
                                 }
                                 nav.navigate(route)
@@ -233,7 +233,7 @@ class MainActivity : ComponentActivity(), PaymentResultWithDataListener {
                                 val effectiveCat = cat.ifBlank { "mobile" }
                                 val route = when (step) {
                                     "capture" -> "capture/$id/$effectiveCat"
-                                    "diagnose" -> "diagnose/$id/$effectiveCat"
+                                    "diagnose" -> if (effectiveCat.lowercase() in DIAGNOSTIC_CATEGORIES) "diagnose/$id/$effectiveCat" else "score/$id/$effectiveCat"
                                     else -> "score/$id/$effectiveCat"
                                 }
                                 nav.navigate(route)
@@ -368,9 +368,21 @@ class MainActivity : ComponentActivity(), PaymentResultWithDataListener {
                     ) { back ->
                         val lid = back.arguments?.getString("lid")
                         val category = back.arguments?.getString("category").orEmpty()
-                        ScoreScreen(token = token, listingId = lid, category = category, onDone = {
-                            nav.navigate("main") { popUpTo("main") { inclusive = false } }
-                        })
+                        ScoreScreen(
+                            token = token,
+                            listingId = lid,
+                            category = category,
+                            onDone = {
+                                nav.navigate("main") { popUpTo("main") { inclusive = false } }
+                            },
+                            onRetakePhotos = {
+                                if (lid != null) {
+                                    nav.navigate("capture/$lid/$category") {
+                                        popUpTo("score/$lid/$category") { inclusive = true }
+                                    }
+                                }
+                            }
+                        )
                     }
                     composable("bench") {
                         BenchScaffold(

@@ -98,13 +98,17 @@ async def login(body: LoginIn, request: Request):
     if not user or not verify_password(body.password, user["password_hash"]):
         await audit_log(action="auth.login_fail", target_type="user", detail={"email": body.email}, ip=request.client.host if request.client else None, request_id=request.headers.get("X-Request-ID"))
         raise HTTPException(status_code=401, detail={"code": "invalid_credentials", "message": "Invalid email or password"})
-    access = create_access_token(str(user["_id"]), user.get("role", "seller"))
+    user_role = user.get("role", "seller")
+    roles = user.get("roles") or []
+    if "admin" in roles:
+        user_role = "admin"
+    access = create_access_token(str(user["_id"]), user_role)
     raw_refresh = create_refresh_token()
     from hashlib import sha256
     h = sha256(raw_refresh.encode()).hexdigest()
     await db.refresh_tokens.insert_one({"user_id": user["_id"], "token_hash": h, "created_at": time.time()})
-    await audit_log(action="auth.login_success", target_type="user", target_id=user["_id"], actor_id=user["_id"], actor_role=user.get("role"), ip=request.client.host if request.client else None, request_id=request.headers.get("X-Request-ID"))
-    return {"access_token": access, "refresh_token": raw_refresh, "user": {"id": str(user["_id"]), "email": user["email"], "name": user["name"], "role": user.get("role","seller")}}
+    await audit_log(action="auth.login_success", target_type="user", target_id=user["_id"], actor_id=user["_id"], actor_role=user_role, ip=request.client.host if request.client else None, request_id=request.headers.get("X-Request-ID"))
+    return {"access_token": access, "refresh_token": raw_refresh, "user": {"id": str(user["_id"]), "email": user["email"], "name": user["name"], "role": user_role, "roles": roles}}
 
 @router.post("/refresh")
 async def refresh(body: RefreshIn, request: Request):
@@ -119,11 +123,15 @@ async def refresh(body: RefreshIn, request: Request):
     user = await db.users.find_one({"_id": rec["user_id"]})
     if not user:
         raise HTTPException(status_code=401, detail={"code": "user_not_found", "message": "User not found"})
-    access = create_access_token(str(user["_id"]), user.get("role","seller"))
+    user_role = user.get("role", "seller")
+    roles = user.get("roles") or []
+    if "admin" in roles:
+        user_role = "admin"
+    access = create_access_token(str(user["_id"]), user_role)
     new_raw = create_refresh_token()
     h2 = sha256(new_raw.encode()).hexdigest()
     await db.refresh_tokens.insert_one({"user_id": user["_id"], "token_hash": h2, "created_at": time.time()})
-    return {"access_token": access, "refresh_token": new_raw}
+    return {"access_token": access, "refresh_token": new_raw, "user": {"id": str(user["_id"]), "email": user["email"], "name": user["name"], "role": user_role, "roles": roles}}
 
 @router.post("/logout", status_code=204)
 async def logout(body: RefreshIn, request: Request):
@@ -343,13 +351,17 @@ async def firebase_login(body: FirebaseIn, request: Request):
             "updated_at": now,
         })
         user = {"_id": res.inserted_id, "email": email or None, "name": claims.get("name") or (email.split("@")[0] if email else f"User {phone[-4:]}"), "role": "seller", "verified": False}
-    access = create_access_token(str(user["_id"]), user.get("role", "seller"))
+    user_role = user.get("role", "seller")
+    roles = user.get("roles") or []
+    if "admin" in roles:
+        user_role = "admin"
+    access = create_access_token(str(user["_id"]), user_role)
     raw_refresh = create_refresh_token()
     from hashlib import sha256
     h = sha256(raw_refresh.encode()).hexdigest()
     await db.refresh_tokens.insert_one({"user_id": user["_id"], "token_hash": h, "created_at": now})
-    await audit_log(action="auth.firebase_login", target_type="user", target_id=user["_id"], actor_id=user["_id"], actor_role=user.get("role"), ip=request.client.host if request.client else None, request_id=request.headers.get("X-Request-ID"))
-    return {"access_token": access, "refresh_token": raw_refresh, "user": {"id": str(user["_id"]), "email": user["email"], "name": user["name"], "role": user.get("role", "seller")}}
+    await audit_log(action="auth.firebase_login", target_type="user", target_id=user["_id"], actor_id=user["_id"], actor_role=user_role, ip=request.client.host if request.client else None, request_id=request.headers.get("X-Request-ID"))
+    return {"access_token": access, "refresh_token": raw_refresh, "user": {"id": str(user["_id"]), "email": user["email"], "name": user["name"], "role": user_role, "roles": roles}}
 
 
 class FcmTokenIn(BaseModel):

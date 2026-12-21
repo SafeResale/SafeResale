@@ -1,5 +1,5 @@
 import re
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request, HTTPException
 from app.core.security import require_role
 from app.core.db import get_db
 from app.core.serialize import s as _s
@@ -382,6 +382,58 @@ async def review(listing_id: str, body: dict, request=None, user=Depends(require
     if action == "suspend_seller":
         await db.users.update_one({"_id": listing["seller_id"]}, {"$set": {"status": "suspended"}})
     return {"listing": {"id": listing_id, "status": new_status}, "review": body, "inspection_id": inspection_id}
+
+@router.post("/listings/{listing_id}/re-evaluate")
+async def re_evaluate_listing(listing_id: str, request: Request, user=Depends(require_role("admin", "inspector"))):
+    """Re-run AI models and verification pipeline for a listing:
+    1. Vision Models: Image defect detection (M1), Condition grading (M2), Authenticity (M3)
+    2. Multi-factor Risk Engine: Physical risk + Diagnostic risk + Behavioral risk
+    3. Automated Moderation Decision + Trust Score update on the listing
+    """
+    from bson import ObjectId
+    import time
+    from app.api.verification import analyze_images_for_listing, score_listing
+    from app.core.audit import log as audit_log
+
+    db = get_db()
+    try:
+        lid = ObjectId(listing_id)
+    except Exception:
+        raise HTTPException(status_code=400, detail={"code": "invalid_id", "message": "Invalid listing ID format"})
+
+    listing = await db.listings.find_one({"_id": lid})
+    if not listing:
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Listing not found"})
+
+    # 1. Re-run vision analysis (defects, condition classification, authenticity)
+    vision_out = await analyze_images_for_listing(listing_id)
+
+    # 2. Re-compute risk & trust scores, and update listing
+    risk_payload, _ = await score_listing(listing_id)
+
+    # 3. Log audit event
+    await audit_log(
+        actor_id=ObjectId(user["sub"]),
+        actor_role=user.get("role", "admin"),
+        action="admin.re_evaluate_ai",
+        target_type="listing",
+        target_id=lid,
+        detail={
+            "risk_score": risk_payload.get("adjusted_score"),
+            "condition": (vision_out.get("condition") or {}).get("class"),
+            "detections_count": sum(len(d.get("detections", [])) for d in vision_out.get("detections", [])),
+            "decision": (risk_payload.get("decision") or {}).get("status"),
+        },
+        ip=request.client.host if request.client else None,
+        request_id=request.headers.get("X-Request-ID"),
+    )
+
+    return {
+        "status": "success",
+        "message": "AI and vision models re-evaluated successfully",
+        "vision": vision_out,
+        "risk": risk_payload,
+    }
 
 @router.get("/audit-logs")
 async def audit_logs(page: int = 1, page_size: int = 50, user=Depends(require_role("admin"))):

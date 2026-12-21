@@ -6,7 +6,6 @@ touch Firebase or the service-account JSON. The endpoint contract:
     201/200: {"access_token", "refresh_token", "user": {id,email,name,role}}
     401 invalid token -> {"code": "invalid_firebase_token", ...}
 """
-import asyncio
 
 import pytest
 from httpx import AsyncClient, ASGITransport
@@ -26,8 +25,12 @@ def _claims(uid="u_123", email="buyer@example.com", name="Buyer", verified=True)
     }
 
 @pytest.fixture(autouse=True)
-def _stub_verifier():
+def _stub_verifier(monkeypatch):
     """Inject a fake async verifier that returns claims for a known token."""
+    # Motor binds its client to the first event loop that uses it.
+    from app.core import db
+    monkeypatch.setattr(db, "_client", None)
+
     async def _fake(token: str) -> dict:
         if token == "valid-token":
             return _claims()
@@ -36,6 +39,8 @@ def _stub_verifier():
     fb_svc.set_verifier(_fake)
     yield
     fb_svc.set_verifier(prev)
+    if db._client is not None:
+        db._client.close()
 
 async def _post(payload: dict):
     transport = ASGITransport(app=app)

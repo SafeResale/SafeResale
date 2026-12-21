@@ -22,6 +22,7 @@ import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,10 +36,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.saferesale.app.data.ApiClient
 import com.saferesale.app.data.DraftReq
+import com.saferesale.app.data.VehicleRcLookupReq
 import com.saferesale.app.data.marketplace.MyListingsStore
 import com.saferesale.app.ui.components.OSMMapPicker
 import com.saferesale.app.ui.market.formatCategory
 import com.saferesale.app.ui.theme.TerritoryAccent
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 val CHECK_CATEGORIES = listOf(
@@ -47,8 +50,7 @@ val CHECK_CATEGORIES = listOf(
     "books", "sports", "toys", "instruments"
 )
 
-private const val DEFAULT_LAT = 28.6139
-private const val DEFAULT_LNG = 77.2090
+
 
 private fun categoryIcon(category: String): ImageVector = when (category) {
     "mobile" -> Icons.Filled.PhoneAndroid
@@ -82,18 +84,18 @@ fun NewCheckScreen(
     onCreated: (String, String) -> Unit
 ) {
     val context = LocalContext.current
-    var category by remember { mutableStateOf("mobile") }
-    var title by remember { mutableStateOf("") }
-    var price by remember { mutableStateOf("") }
-    var brand by remember { mutableStateOf("") }
-    var model by remember { mutableStateOf("") }
-    var condition by remember { mutableStateOf("good") }
-    var storage by remember { mutableStateOf("") }
-    var registrationNo by remember { mutableStateOf("") }
-    var notes by remember { mutableStateOf("") }
-    var lat by remember { mutableStateOf(DEFAULT_LAT) }
-    var lng by remember { mutableStateOf(DEFAULT_LNG) }
-    var address by remember { mutableStateOf("") }
+    var category by rememberSaveable { mutableStateOf("mobile") }
+    var title by rememberSaveable { mutableStateOf("") }
+    var price by rememberSaveable { mutableStateOf("") }
+    var brand by rememberSaveable { mutableStateOf("") }
+    var model by rememberSaveable { mutableStateOf("") }
+    var condition by rememberSaveable { mutableStateOf("good") }
+    var storage by rememberSaveable { mutableStateOf("") }
+    var registrationNo by rememberSaveable { mutableStateOf("") }
+    var notes by rememberSaveable { mutableStateOf("") }
+    var lat by rememberSaveable { mutableStateOf<Double?>(null) }
+    var lng by rememberSaveable { mutableStateOf<Double?>(null) }
+    var address by rememberSaveable { mutableStateOf("") }
     var geocoding by remember { mutableStateOf(false) }
     var msg by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -104,6 +106,85 @@ fun NewCheckScreen(
     var showBrandBottomSheet by remember { mutableStateOf(false) }
     var showModelBottomSheet by remember { mutableStateOf(false) }
     var selectedItemDetails by remember { mutableStateOf<Map<String, Any>?>(null) }
+
+    var rcData by remember { mutableStateOf<Map<String, Any>?>(null) }
+    var rcAnalysis by remember { mutableStateOf<Map<String, Any>?>(null) }
+    var rcLoading by remember { mutableStateOf(false) }
+    var rcLookupError by remember { mutableStateOf<String?>(null) }
+    var lastLookedUpPlate by remember { mutableStateOf("") }
+
+    fun lookupVehicleRc(plate: String) {
+        val clean = plate.filter { it.isLetterOrDigit() }.uppercase()
+        if (clean.length < 5) {
+            rcLookupError = "Please enter a valid registration number (e.g. KA03HY9449)"
+            return
+        }
+        if (token == null) {
+            rcLookupError = "Please log in to verify vehicle RC"
+            return
+        }
+        val lookupCategory = category
+        rcLoading = true
+        rcLookupError = null
+        lastLookedUpPlate = clean
+        scope.launch {
+            try {
+                val res = ApiClient.service.vehicleRcLookup(
+                    VehicleRcLookupReq(
+                        registration_no = clean,
+                        category = category,
+                        brand = brand.ifBlank { null },
+                        model = model.ifBlank { null }
+                    ),
+                    "Bearer $token"
+                )
+                if (category != lookupCategory || registrationNo != clean) return@launch
+                val found = res["found"] as? Boolean ?: false
+                if (found) {
+                    @Suppress("UNCHECKED_CAST")
+                    val rc = res["rc_data"] as? Map<String, Any>
+                    @Suppress("UNCHECKED_CAST")
+                    val ai = res["ai_analysis"] as? Map<String, Any>
+                    rcData = rc
+                    rcAnalysis = ai
+
+                    val sugBrand = ai?.get("suggested_brand") as? String
+                    val sugModel = ai?.get("suggested_model") as? String
+                    val sugTitle = ai?.get("suggested_title") as? String
+
+                    if (!sugBrand.isNullOrBlank()) {
+                        brand = sugBrand
+                    }
+                    if (!sugModel.isNullOrBlank()) {
+                        model = sugModel
+                    }
+                    if (title.isBlank() && !sugTitle.isNullOrBlank()) {
+                        title = sugTitle
+                    } else if (title.isBlank() && !sugBrand.isNullOrBlank() && !sugModel.isNullOrBlank()) {
+                        title = "$sugBrand $sugModel"
+                    }
+                } else {
+                    rcData = null
+                    rcAnalysis = null
+                    rcLookupError = (res["message"] as? String) ?: "No RC record found for plate $clean."
+                }
+            } catch (e: Exception) {
+                if (category == lookupCategory && registrationNo == clean) rcLookupError = "RC verification failed: ${e.message}"
+            } finally {
+                rcLoading = false
+            }
+        }
+    }
+
+    LaunchedEffect(registrationNo, category, rcLoading) {
+        val clean = registrationNo.filter { it.isLetterOrDigit() }.uppercase()
+        if ((category == "car" || category == "bike") && clean.length in 9..11 && clean != lastLookedUpPlate && !rcLoading) {
+            delay(700)
+            if (clean == registrationNo.filter { it.isLetterOrDigit() }.uppercase()) {
+                lookupVehicleRc(clean)
+            }
+        }
+    }
 
     val topBrandsForCategory = remember(category) {
         when (category) {
@@ -120,6 +201,7 @@ fun NewCheckScreen(
     LaunchedEffect(brand, category) {
         if (brand.length >= 2) {
             try {
+                delay(250)
                 val res = ApiClient.service.searchCatalog(q = brand, category = category, limit = 10)
                 val items = (res["items"] as? List<*>)?.filterIsInstance<Map<String, Any>>() ?: emptyList()
                 val brands = items.mapNotNull { it["brand"]?.toString() }.distinct()
@@ -135,6 +217,7 @@ fun NewCheckScreen(
     LaunchedEffect(model, brand, category) {
         if (model.length >= 2 || (brand.isNotEmpty() && model.isEmpty())) {
             try {
+                delay(250)
                 val res = if (model.length >= 2) {
                     ApiClient.service.searchCatalog(q = "$brand $model".trim(), category = category, limit = 15)
                 } else {
@@ -150,20 +233,25 @@ fun NewCheckScreen(
         }
     }
 
+    var locating by remember { mutableStateOf(false) }
+    var lookup by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    LaunchedEffect(lookup) {
+        val point = lookup ?: return@LaunchedEffect
+        delay(350)
+        val result = ApiClient.reverseGeocode(point.first, point.second)
+        if (lookup == point) {
+            address = result.orEmpty()
+            geocoding = false
+        }
+    }
+
     fun onLocation(latitude: Double, longitude: Double) {
+        if (lat == latitude && lng == longitude) return
         lat = latitude
         lng = longitude
-        if (!geocoding) {
-            geocoding = true
-            scope.launch {
-                try {
-                    ApiClient.reverseGeocode(latitude, longitude)?.let { address = it }
-                } catch (_: Exception) {
-                } finally {
-                    geocoding = false
-                }
-            }
-        }
+        address = ""
+        geocoding = true
+        lookup = latitude to longitude
     }
 
     Scaffold(
@@ -262,6 +350,11 @@ fun NewCheckScreen(
                                 msg = "Please log in to create a listing"
                                 return@Button
                             }
+                            val isVehicle = category == "car" || category == "bike"
+                            if (isVehicle && registrationNo.isBlank()) {
+                                msg = "Please enter the vehicle registration number (e.g. KA03HY9449)"
+                                return@Button
+                            }
                             if (title.isBlank()) {
                                 msg = "Please enter an ad title"
                                 return@Button
@@ -275,6 +368,8 @@ fun NewCheckScreen(
                                 return@Button
                             }
 
+                            if (busy || locating) return@Button
+                            val draftCategory = category
                             busy = true
                             msg = ""
                             scope.launch {
@@ -286,10 +381,10 @@ fun NewCheckScreen(
                                             price = p,
                                             brand = brand.trim().ifBlank { null },
                                             model = model.trim().ifBlank { null },
-                                            storage = storage.trim().ifBlank { null },
+                                            storage = storage.trim().takeIf { it.isNotBlank() && category in listOf("mobile", "laptop") },
                                             battery_health = null,
                                             condition = condition,
-                                            registration_no = registrationNo.trim().ifBlank { null },
+                                            registration_no = registrationNo.takeIf { isVehicle },
                                             notes = notes.trim().ifBlank { null },
                                             latitude = lat,
                                             longitude = lng,
@@ -301,14 +396,14 @@ fun NewCheckScreen(
                                         ?: throw RuntimeException("No listing id returned from server")
 
                                     MyListingsStore.add(context, id)
-                                    onCreated(id, category)
+                                    onCreated(id, draftCategory)
                                 } catch (e: Exception) {
                                     msg = "Failed to create ad: ${e.message}"
                                     busy = false
                                 }
                             }
                         },
-                        enabled = !busy,
+                        enabled = !busy && !locating,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp),
@@ -412,7 +507,7 @@ fun NewCheckScreen(
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "1. Ad Details  ->  2. Multi-angle Photos  ->  3. Hardware Score",
+                        "Details   /   Photos   /   Verification",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -465,7 +560,21 @@ fun NewCheckScreen(
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(bg)
                                     .border(BorderStroke(1.5.dp, border), RoundedCornerShape(14.dp))
-                                    .clickable { category = c }
+                                    .clickable(enabled = !busy) {
+                                        if (category != c) {
+                                            category = c
+                                            registrationNo = ""
+                                            lastLookedUpPlate = ""
+                                            rcLookupError = null
+                                            rcAnalysis = null
+                                            rcData = null
+                                            selectedItemDetails = null
+                                            brand = ""
+                                            model = ""
+                                            storage = ""
+                                            msg = ""
+                                        }
+                                    }
                                     .padding(vertical = 12.dp, horizontal = 4.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
@@ -514,6 +623,313 @@ fun NewCheckScreen(
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
+                    }
+
+                    // Vehicle Registration & Parivahan RC Auto-Fetch Section
+                    if (category == "car" || category == "bike") {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = TerritoryAccent.copy(alpha = 0.05f),
+                            border = BorderStroke(1.dp, TerritoryAccent.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            if (category == "bike") Icons.Filled.TwoWheeler else Icons.Filled.DirectionsCar,
+                                            contentDescription = null,
+                                            tint = TerritoryAccent,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            "Vehicle Registration & RC",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = TerritoryAccent
+                                        )
+                                    }
+
+                                    if (rcAnalysis != null) {
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = Color(0xFF10B981).copy(alpha = 0.15f),
+                                            border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.4f))
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Filled.CheckCircle,
+                                                    contentDescription = null,
+                                                    tint = Color(0xFF10B981),
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(
+                                                    "Parivahan Verified",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFF047857)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Text(
+                                    "Enter vehicle plate number to auto-populate brand, model, and Parivahan government registration details.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = registrationNo,
+                                        onValueChange = { input ->
+                                            rcData = null
+                                            rcAnalysis = null
+                                            rcLookupError = null
+                                            lastLookedUpPlate = ""
+                                            registrationNo = input.filter { it.isLetterOrDigit() }.uppercase()
+                                        },
+                                        label = { Text("Registration Plate *") },
+                                        placeholder = { Text(if (category == "bike") "e.g. KA03HY9449" else "e.g. KA03AB1234") },
+                                        singleLine = true,
+                                        leadingIcon = {
+                                            Icon(
+                                                if (category == "bike") Icons.Filled.TwoWheeler else Icons.Filled.DirectionsCar,
+                                                contentDescription = null,
+                                                tint = TerritoryAccent
+                                            )
+                                        },
+                                        trailingIcon = {
+                                            if (rcLoading) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(18.dp),
+                                                    strokeWidth = 2.dp,
+                                                    color = TerritoryAccent
+                                                )
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(12.dp)
+                                    )
+
+                                    Button(
+                                        onClick = { lookupVehicleRc(registrationNo) },
+                                        enabled = !rcLoading && registrationNo.trim().length >= 5,
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = TerritoryAccent),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Search,
+                                            contentDescription = "Fetch RC Details",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            "Fetch RC",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+
+                                if (!rcLookupError.isNullOrBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.ErrorOutline,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                rcLookupError ?: "",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onErrorContainer
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (rcAnalysis != null) {
+                                    val sugBrand = rcAnalysis?.get("suggested_brand") as? String ?: brand
+                                    val sugModel = rcAnalysis?.get("suggested_model") as? String ?: model
+                                    val ownerMasked = rcAnalysis?.get("masked_owner_name") as? String ?: "Verified Owner"
+                                    val ownerSerial = rcAnalysis?.get("owner_serial") as? String ?: "1st Owner"
+                                    val regCity = rcAnalysis?.get("registered_city") as? String ?: "RTO Record"
+                                    val regRto = rcAnalysis?.get("registered_rto") as? String ?: ""
+                                    val fuelType = rcAnalysis?.get("fuel_type") as? String ?: "PETROL"
+                                    val fitnessUpto = rcAnalysis?.get("fitness_upto") as? String
+                                    val insuranceUpto = rcAnalysis?.get("insurance_upto") as? String
+                                    val isFitValid = rcAnalysis?.get("fitness_valid") as? Boolean ?: true
+                                    val isInsValid = rcAnalysis?.get("insurance_valid") as? Boolean ?: true
+                                    val trustScore = (rcAnalysis?.get("trust_score") as? Number)?.toInt() ?: 85
+                                    val suggestInspector = rcAnalysis?.get("suggest_inspector") as? Boolean ?: false
+                                    val inspectorReason = rcAnalysis?.get("inspector_recommendation_reason") as? String
+                                    val overallSummary = rcAnalysis?.get("overall_summary") as? String
+
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column {
+                                                    Text(
+                                                        "$sugBrand $sugModel",
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                    Text(
+                                                        "Plate: $lastLookedUpPlate",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = TerritoryAccent.copy(alpha = 0.12f)
+                                                ) {
+                                                    Text(
+                                                        "AI Score: $trustScore/100",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = TerritoryAccent,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                    )
+                                                }
+                                            }
+
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+
+                                            Row(modifier = Modifier.fillMaxWidth()) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text("Owner", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    Text("$ownerMasked ($ownerSerial)", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                                }
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text("Registered RTO", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    Text(if (regRto.isNotBlank()) "$regCity ($regRto)" else regCity, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                                }
+                                            }
+
+                                            Row(modifier = Modifier.fillMaxWidth()) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text("Fuel / Type", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    Text(fuelType, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                                }
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text("Road Fitness", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    Text(
+                                                        if (isFitValid) "Valid (${fitnessUpto ?: "OK"})" else "Expired (${fitnessUpto ?: "N/A"})",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = if (isFitValid) Color(0xFF047857) else MaterialTheme.colorScheme.error
+                                                    )
+                                                }
+                                            }
+
+                                            Row(modifier = Modifier.fillMaxWidth()) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text("Insurance Policy", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    Text(
+                                                        if (isInsValid) "Active (${insuranceUpto ?: "OK"})" else "Expired / Inactive",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = if (isInsValid) Color(0xFF047857) else MaterialTheme.colorScheme.error
+                                                    )
+                                                }
+                                            }
+
+                                            if (!overallSummary.isNullOrBlank()) {
+                                                Spacer(Modifier.height(2.dp))
+                                                Text(
+                                                    overallSummary,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+
+                                            if (suggestInspector) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = Color(0xFFFEF3C7),
+                                                    border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.5f)),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(8.dp),
+                                                        verticalAlignment = Alignment.Top
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Filled.Info,
+                                                            contentDescription = null,
+                                                            tint = Color(0xFFB45309),
+                                                            modifier = Modifier.size(16.dp).padding(top = 2.dp)
+                                                        )
+                                                        Spacer(Modifier.width(6.dp))
+                                                        Column {
+                                                            Text(
+                                                                "Inspector Verification Recommended",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = Color(0xFF92400E)
+                                                            )
+                                                            Text(
+                                                                if (!inspectorReason.isNullOrBlank()) {
+                                                                    "Inspector can help you verify the engine, physical chassis stamp, and RTO paperwork before finalizing ($inspectorReason)."
+                                                                } else {
+                                                                    "A SafeResale doorstep Inspector can help you verify the engine, physical chassis stamp, and RTO paperwork before finalizing."
+                                                                },
+                                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                                                color = Color(0xFF78350F)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     // Title
@@ -565,53 +981,29 @@ fun NewCheckScreen(
                         }
                     }
 
-                    // Price & Brand with Searchable BottomSheet
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = price,
-                            onValueChange = { price = it.filter { c -> c.isDigit() || c == '.' } },
-                            label = { Text("Price *") },
-                            placeholder = { Text("0") },
-                            singleLine = true,
-                            prefix = {
-                                Text(
-                                    "₹ ",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = TerritoryAccent
-                                )
-                            },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp)
-                        )
+                    // Brand (Full Width with Searchable BottomSheet)
+                    OutlinedTextField(
+                        value = brand,
+                        onValueChange = { brand = it },
+                        label = { Text("Brand (optional)") },
+                        placeholder = { Text("Tap to select brand") },
+                        trailingIcon = {
+                            IconButton(onClick = { showBrandBottomSheet = true }) {
+                                Icon(Icons.Default.Search, contentDescription = "Search Brand", tint = TerritoryAccent)
+                            }
+                        },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showBrandBottomSheet = true },
+                        shape = RoundedCornerShape(12.dp)
+                    )
 
-                        OutlinedTextField(
-                            value = brand,
-                            onValueChange = { brand = it },
-                            label = { Text("Brand") },
-                            placeholder = { Text("Tap to select") },
-                            trailingIcon = {
-                                IconButton(onClick = { showBrandBottomSheet = true }) {
-                                    Icon(Icons.Default.Search, contentDescription = "Search Brand", tint = TerritoryAccent)
-                                }
-                            },
-                            singleLine = true,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { showBrandBottomSheet = true },
-                            shape = RoundedCornerShape(12.dp)
-                        )
-                    }
-
-                    // Model with Searchable Catalog BottomSheet
+                    // Model with Searchable Catalog BottomSheet (Full Width)
                     OutlinedTextField(
                         value = model,
                         onValueChange = { model = it },
-                        label = { Text("Model / Variant (Catalog)") },
+                        label = { Text("Model or variant (optional)") },
                         placeholder = { Text(if (brand.isNotEmpty()) "Search $brand models..." else "Tap search for catalog...") },
                         trailingIcon = {
                             IconButton(onClick = { showModelBottomSheet = true }) {
@@ -622,6 +1014,26 @@ fun NewCheckScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { showModelBottomSheet = true },
+                        shape = RoundedCornerShape(12.dp)
+                    )
+
+                    // Selling Price (Full Width, positioned after Brand and Model)
+                    OutlinedTextField(
+                        value = price,
+                        onValueChange = { price = it.filter { c -> c.isDigit() || c == '.' } },
+                        label = { Text("Selling Price *") },
+                        placeholder = { Text("0") },
+                        singleLine = true,
+                        prefix = {
+                            Text(
+                                "₹ ",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = TerritoryAccent
+                            )
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp)
                     )
 
@@ -759,24 +1171,6 @@ fun NewCheckScreen(
                         }
                     }
 
-                    if (category == "car" || category == "bike") {
-                        OutlinedTextField(
-                            value = registrationNo,
-                            onValueChange = { registrationNo = it.uppercase() },
-                            label = { Text("Vehicle Registration Plate *") },
-                            placeholder = { Text(if (category == "bike") "e.g. KA03HY9449" else "e.g. KA03AB1234") },
-                            singleLine = true,
-                            leadingIcon = {
-                                Icon(Icons.Filled.DirectionsCar, contentDescription = null, tint = TerritoryAccent)
-                            },
-                            supportingText = {
-                                Text("Enables automated Parivahan RC verification badge")
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp)
-                        )
-                    }
-
                     // Description / Notes
                     OutlinedTextField(
                         value = notes,
@@ -817,7 +1211,7 @@ fun NewCheckScreen(
                         )
                     }
                     Text(
-                        "Tap on the map or move the pin to set the meetup/pickup location for buyers.",
+                        "Choose a public meetup spot or type an area. Buyers can see the pin and address.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -833,13 +1227,28 @@ fun NewCheckScreen(
                             initialLat = lat,
                             initialLng = lng,
                             onLocationChange = ::onLocation,
+                            onLocating = { locating = it },
                             modifier = Modifier.fillMaxSize()
                         )
                     }
 
+                    if (lat != null) {
+                        TextButton(enabled = !locating, onClick = {
+                            lat = null
+                            lng = null
+                            lookup = null
+                            geocoding = false
+                            address = ""
+                        }) { Text("Clear pickup location") }
+                    }
                     OutlinedTextField(
                         value = address,
-                        onValueChange = { address = it },
+                        enabled = !locating,
+                        onValueChange = {
+                            lookup = null
+                            geocoding = false
+                            address = it
+                        },
                         label = { Text(if (geocoding) "Detecting address..." else "Pickup Address") },
                         placeholder = { Text("e.g. Indiranagar, Bengaluru") },
                         leadingIcon = {

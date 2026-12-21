@@ -9,6 +9,7 @@ import httpx
 from pydantic import BaseModel
 
 from app.core.config import settings
+from app.core.listing_status import PUBLIC_STATUSES
 from app.core.db import get_db
 from app.core.security import get_current_user, require_role
 
@@ -252,6 +253,9 @@ async def create_order(body: CreateEscrowIn, user=Depends(get_current_user)):
     if not listing:
         raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Listing not found"})
 
+    if listing.get("status") not in PUBLIC_STATUSES:
+        raise HTTPException(status_code=409, detail={"code": "unavailable", "message": "Listing no longer available"})
+
     seller_id = listing.get("seller_id")
     if isinstance(seller_id, str):
         try:
@@ -270,8 +274,23 @@ async def create_order(body: CreateEscrowIn, user=Depends(get_current_user)):
     if active:
         raise HTTPException(status_code=409, detail={"code": "already_sold", "message": "Item is already held in escrow"})
 
-    if body.offer_price is not None and body.offer_price > 0:
-        amount = float(body.offer_price)
+    # Check if there is an accepted offer between this buyer and seller
+    accepted_thread = await db.chat_threads.find_one({
+        "listing_id": lid,
+        "buyer_id": buyer_id,
+        "offer_status": "accepted",
+    })
+    if accepted_thread and accepted_thread.get("accepted_offer_price"):
+        amount = float(accepted_thread["accepted_offer_price"])
+    elif body.offer_price is not None and body.offer_price > 0:
+        # Prevent payment initiation on an unaccepted offer
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "offer_not_accepted",
+                "message": "This offer has not been accepted by the seller. Please wait for seller acceptance before proceeding to payment."
+            }
+        )
     else:
         amount = float(listing.get("price", 0))
 
@@ -389,7 +408,7 @@ async def verify_payment(escrow_id: str, body: VerifyPaymentIn, user=Depends(get
     )
 
     # Post chat notification
-    notice = f"🛡️ SafeResale Protection: Payment of ₹{doc.get('amount', 0):.0f} is securely HELD in Escrow! Delivery & Handover OTP verification is ready in chat."
+    notice = f"SafePay Protection Active: Payment of ₹{doc.get('amount', 0):.0f} is securely held in escrow. Meet for in-person inspection and Handover OTP verification."
     await _notify_chat(db, doc["listing_id"], doc["buyer_id"], ObjectId(user["sub"]), notice)
 
     # Send push notifications
@@ -398,7 +417,7 @@ async def verify_payment(escrow_id: str, body: VerifyPaymentIn, user=Depends(get
         # To seller
         await send_notification(
             user_id=doc["seller_id"],
-            title="🛡️ Payment Secured in Escrow!",
+            title="Payment Secured in Escrow",
             body=f"Buyer paid ₹{doc.get('amount', 0):.0f} for {doc.get('listing_title', 'item')}. Please coordinate delivery in Chat.",
             data={"listing_id": str(doc["listing_id"]), "type": "escrow_held"},
             notification_type="escrow"
@@ -406,7 +425,7 @@ async def verify_payment(escrow_id: str, body: VerifyPaymentIn, user=Depends(get
         # To buyer
         await send_notification(
             user_id=doc["buyer_id"],
-            title="🛡️ Escrow Funded Successfully",
+            title="Escrow Funded Successfully",
             body=f"Your ₹{doc.get('amount', 0):.0f} is securely held. Inspect the item upon delivery before sharing Handover OTP.",
             data={"listing_id": str(doc["listing_id"]), "type": "escrow_held"},
             notification_type="escrow"
@@ -443,14 +462,14 @@ async def generate_handover_otp(escrow_id: str, user=Depends(get_current_user)):
         )
         doc["delivery_otp"] = otp
 
-        notice = "🔑 Delivery Handover: Buyer has inspected the device and generated their 6-digit Handover OTP. Seller, enter the OTP to claim payment."
+        notice = "Handover Code Ready: Buyer has generated their 6-digit Handover OTP. Enter the code upon physical meetup to confirm delivery and release payment."
         await _notify_chat(db, doc["listing_id"], doc["buyer_id"], ObjectId(user["sub"]), notice)
 
         try:
             from app.core.fcm import send_notification
             await send_notification(
                 user_id=doc["seller_id"],
-                title="🔑 Buyer Generated Handover OTP!",
+                title="Buyer Ready for Handover",
                 body=f"Buyer is ready for handover of {doc.get('listing_title', 'device')}. Ask buyer for their 6-digit code upon handover.",
                 data={"listing_id": str(doc["listing_id"]), "type": "escrow_otp_ready"},
                 notification_type="escrow"
@@ -505,7 +524,7 @@ async def verify_handover_otp(escrow_id: str, body: VerifyOtpIn, user=Depends(ge
         {"$set": {"status": "sold", "updated_at": now}},
     )
 
-    notice = f"✅ Handover Complete! 6-digit OTP verified. ₹{doc.get('amount', 0):.0f} has been released to the seller!"
+    notice = f"Transaction Completed: Handover verified. Earnings of ₹{doc.get('amount', 0):.0f} will be credited to the seller according to the platform payout process."
     await _notify_chat(db, doc["listing_id"], doc["buyer_id"], ObjectId(user["sub"]), notice)
 
     try:
@@ -513,16 +532,16 @@ async def verify_handover_otp(escrow_id: str, body: VerifyOtpIn, user=Depends(ge
         # Seller
         await send_notification(
             user_id=doc["seller_id"],
-            title="💰 Payment Released to You!",
-            body=f"Handover OTP verified! ₹{doc.get('amount', 0):.0f} has been released to your SafeResale account.",
+            title="Payment Released to You",
+            body=f"Handover OTP verified! Your earnings of ₹{doc.get('amount', 0):.0f} have been released and will be credited to your bank account after the transaction is completed, according to the platform payout process.",
             data={"listing_id": str(doc["listing_id"]), "type": "escrow_released"},
             notification_type="escrow"
         )
         # Buyer
         await send_notification(
             user_id=doc["buyer_id"],
-            title="✅ Order Completed!",
-            body=f"Handover verified for {doc.get('listing_title', 'product')}. Thank you for buying safely on SafeResale!",
+            title="Order Completed",
+            body=f"Your payment of ₹{doc.get('amount', 0):.0f} has been processed for {doc.get('listing_title', 'product')}. Transaction completed successfully.",
             data={"listing_id": str(doc["listing_id"]), "type": "escrow_released"},
             notification_type="escrow"
         )
@@ -567,7 +586,7 @@ async def confirm_received(escrow_id: str, user=Depends(get_current_user)):
         {"$set": {"status": "sold", "updated_at": now}},
     )
 
-    notice = f"✅ Escrow Completed: Buyer confirmed receipt. ₹{doc.get('amount', 0):.0f} has been released to seller!"
+    notice = f"Transaction Completed: Buyer confirmed receipt. ₹{doc.get('amount', 0):.0f} released to seller."
     await _notify_chat(db, doc["listing_id"], doc["buyer_id"], ObjectId(user["sub"]), notice)
 
     doc["status"] = "released"
@@ -609,14 +628,14 @@ async def raise_dispute(escrow_id: str, body: DisputeIn, user=Depends(get_curren
         "created_at": now,
     })
 
-    notice = f"⚠️ Dispute Opened: Order placed in review by buyer ('{body.reason}'). SafeResale Admin has been alerted for arbitration."
+    notice = f"Dispute Opened: Order placed under review ('{body.reason}'). SafeResale Trust & Safety team has been alerted for arbitration."
     await _notify_chat(db, doc["listing_id"], doc["buyer_id"], ObjectId(user["sub"]), notice)
 
     try:
         from app.core.fcm import send_notification
         await send_notification(
             user_id=doc["seller_id"],
-            title="⚠️ Escrow Dispute Raised",
+            title="Escrow Dispute Raised",
             body=f"Buyer opened a dispute: '{body.reason}'. SafeResale moderation team is reviewing.",
             data={"listing_id": str(doc["listing_id"]), "type": "escrow_dispute"},
             notification_type="escrow"

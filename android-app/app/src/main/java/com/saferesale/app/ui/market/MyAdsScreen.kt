@@ -1,5 +1,7 @@
 package com.saferesale.app.ui.market
 
+import com.saferesale.app.DIAGNOSTIC_CATEGORIES
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -55,39 +57,36 @@ fun MyAdsScreen(
     var listingToDelete by remember { mutableStateOf<MarketListing?>(null) }
     var listingToResume by remember { mutableStateOf<MarketListing?>(null) }
 
-    LaunchedEffect(reloadKey) {
+    var loadFailed by remember { mutableStateOf(false) }
+    LaunchedEffect(token, reloadKey) {
         busy = true
-        val remote = runCatching { MarketplaceRepository.myListings(token) }.getOrNull()
-        val loaded = if (remote.isNullOrEmpty()) {
-            val ids = MyListingsStore.get(ctx)
-            if (ids.isEmpty()) emptyList()
-            else coroutineScope {
-                ids.mapNotNull { id -> runCatching { MarketplaceRepository.listing(token, id) }.getOrNull() }
-            }
-        } else {
-            remote
+        loadFailed = false
+        covers = emptyMap()
+        myListings = emptyList()
+        try {
+            val loaded = MarketplaceRepository.myListings(token).sortedByDescending { it.created_at ?: 0.0 }
+            myListings = loaded
+            busy = false
+            covers = listingCovers(token, loaded)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            loadFailed = true
+            busy = false
         }
-        val sortedListings = loaded.sortedByDescending { it.created_at ?: 0.0 }
-        myListings = sortedListings
-
-        // Asynchronously load image covers for all listings
-        coroutineScope {
-            val coversMap = sortedListings.associate { it._id to listingCoverKey(token, it._id) }
-            covers = coversMap
-        }
-        busy = false
     }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
+                windowInsets = WindowInsets.statusBars,
                 title = {
                     Column {
                         Text("My Ads", fontWeight = FontWeight.Bold)
                         if (!busy) {
                             Text(
-                                "${myListings.size} listings posted",
+                                if (myListings.size == 1) "1 listing" else "${myListings.size} listings",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -108,13 +107,16 @@ fun MyAdsScreen(
                 contentAlignment = Alignment.Center,
             ) { CircularProgressIndicator() }
 
+            loadFailed -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+                ErrorBox("Could not load your ads. Check your connection.") { reloadKey++ }
+            }
             myListings.isEmpty() -> Column(
                 Modifier.fillMaxSize().padding(padding).padding(20.dp),
             ) {
                 EmptyMarketBox(
                     title = "No ads yet",
-                    subtitle = "List a device with an automated check and it will appear here with live updates.",
-                    actionLabel = "Sell a device",
+                    subtitle = "Post your first item or come back here to finish a draft.",
+                    actionLabel = "Sell an item",
                     onAction = onNewCheck,
                 )
             }
@@ -161,9 +163,9 @@ fun MyAdsScreen(
                         onRemove = {
                             listingToDelete = listing
                         },
-                        onContinue = {
-                            listingToResume = listing
-                        },
+                        onContinue = if (onResumeCheck != null && canResumeListing(listing.status)) {
+                            { listingToResume = listing }
+                        } else null,
                     )
                 }
             }
@@ -371,7 +373,8 @@ private fun MyListingCard(
                         isDraft -> "Draft · Tap to resume listing"
                         isSold -> "Item marked as Sold (hidden from buyers)"
                         isActive -> "Visible to buyers in marketplace"
-                        else -> "Submitted for review"
+                        listing.status in listOf("review", "submitted", "verifying", "inspection_pending") -> "In review"
+                        else -> "Hidden from buyers"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = when {
@@ -474,7 +477,12 @@ private fun MyListingCard(
                             ) {
                                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Resume / Diagnose", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                                val isDeviceCategory = listing.category.trim().lowercase() in DIAGNOSTIC_CATEGORIES
+                                val isDraft = listing.status.trim().lowercase() == "draft"
+                                Text(
+                                    if (isDraft) "Resume Listing" else if (isDeviceCategory) "Resume / Diagnose" else "Manage Listing",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                                )
                             }
                         }
                     }

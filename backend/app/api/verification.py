@@ -7,7 +7,11 @@ from app.services import risk as risk_svc
 from app.services.decision import decide_with_stops, badge_for
 from app.services.anomaly import seller_signals, price_anomaly
 from app.core.audit import log as audit_log
+import asyncio
+import logging
 import time
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/listings", tags=["verification"])
 
@@ -175,7 +179,24 @@ async def analyze_images_for_listing(listing_id: str) -> dict:
         await db.condition_predictions.delete_many({"listing_id": oid})
         await db.condition_predictions.insert_one({"listing_id": oid, **condition, "created_at": time.time()})
     authenticity = await analyze_authenticity_for_listing(listing_id)
-    return {"simulated": provider.simulated(), "detections": detections, "condition": condition, "authenticity": authenticity, "model_versions": {"detector": detector_v, "classifier": mv.get("classifier") or detector_v, "authenticity": "stub-v1" if not authenticity else (authenticity[0].get("model_version") or "n/a")}}
+    visual_analysis = None
+    try:
+        from app.services.ai_visual_classifier import classify_listing_images
+        listing_doc = await db.listings.find_one({"_id": oid})
+        existing_va = (listing_doc or {}).get("visual_analysis") or {}
+        if existing_va.get("status") == "classified" and float(existing_va.get("confidence") or 0) >= 0.5:
+            visual_analysis = existing_va
+        elif listing_doc and images:
+            visual_analysis = await asyncio.wait_for(
+                classify_listing_images(listing_doc, images),
+                timeout=4.0
+            )
+            if visual_analysis:
+                await db.listings.update_one({"_id": oid}, {"$set": {"visual_analysis": visual_analysis}})
+    except Exception as e:
+        logger.warning(f"Visual classification skipped: {e}")
+        visual_analysis = {"status": "skipped", "message": "Visual classification skipped"}
+    return {"simulated": provider.simulated(), "detections": detections, "condition": condition, "authenticity": authenticity, "visual_analysis": visual_analysis, "model_versions": {"detector": detector_v, "classifier": mv.get("classifier") or detector_v, "authenticity": "stub-v1" if not authenticity else (authenticity[0].get("model_version") or "n/a"), "visual_classifier": (visual_analysis or {}).get("model_used", "nvidia-llama-3.2-11b-vision")}}
 
 @router.post("/{listing_id}/run-diagnostics")
 async def run_diagnostics(listing_id: str, request: Request, user=Depends(get_current_user)):
@@ -250,7 +271,7 @@ async def latest_scores(listing_id: str, user=Depends(get_current_user)):
                 flat_dets.append(doc)
             else:
                 flat_dets.extend(doc.get("detections", []))
-        synth = decide_with_stops(risk or {}, listing or {}, images, flat_dets, diagnostic=diag)
+        synth = decide_with_stops(risk or {}, listing or {}, images, flat_dets, diagnostic=diag, visual_analysis=listing.get("visual_analysis"))
         decision_dict["review_reasons"] = synth.get("review_reasons", [])
         decision_dict["actionable_tips"] = synth.get("actionable_tips", [])
         decision_dict["reasons"] = synth.get("reasons", decision_dict.get("reasons", []))
@@ -268,6 +289,7 @@ async def latest_scores(listing_id: str, user=Depends(get_current_user)):
         "images": {"count": len(images), "angles": angles, "required": 6, "optional": ["front_45", "back_45"]},
         "ml_models": await models_report(listing_id),
         "assessment": assessment,
+        "visual_analysis": _oid_str(listing.get("visual_analysis")),
     }
     return out
 
@@ -342,14 +364,32 @@ async def score_listing(listing_id: str):
             flat_dets.append(doc)
         else:
             flat_dets.extend(doc.get("detections", []))
+    cat = str(listing.get("category") or "").lower().strip() if listing else "mobile"
+    is_device = cat in ("mobile", "laptop", "tablet", "phone", "smartphone")
+
     physical = risk_svc.physical_risk(flat_dets, cond)
     # apply quality penalty to confidence
     if failed_quality:
         physical["confidence"] = max(0.3, physical["confidence"] - quality_penalty * 0.02)
-    diagnostic = risk_svc.diagnostic_risk(diag)
+    diagnostic = risk_svc.diagnostic_risk(diag, is_device=is_device)
     behavioral = risk_svc.behavioral_risk(signals, await price_anomaly(listing) if listing else None)
-    risk = risk_svc.compute_risk(physical, diagnostic, behavioral)
-    decision = decide_with_stops(risk, listing or {}, images, flat_dets, diagnostic=diag)
+    risk = risk_svc.compute_risk(physical, diagnostic, behavioral, is_device=is_device)
+
+    # Resolve visual classification
+    visual_analysis = (listing or {}).get("visual_analysis")
+    if not visual_analysis and images and listing:
+        try:
+            from app.services.ai_visual_classifier import classify_listing_images
+            visual_analysis = await asyncio.wait_for(
+                classify_listing_images(listing, images),
+                timeout=4.0
+            )
+            if visual_analysis:
+                await db.listings.update_one({"_id": oid}, {"$set": {"visual_analysis": visual_analysis}})
+        except Exception:
+            visual_analysis = {"status": "skipped"}
+
+    decision = decide_with_stops(risk, listing or {}, images, flat_dets, diagnostic=diag, visual_analysis=visual_analysis)
     # badge
     listing_status = listing.get("status", "verifying") if listing else "verifying"
     badge = badge_for(decision["status"], listing_status)
@@ -384,7 +424,7 @@ async def score_listing(listing_id: str):
         decision_status = decision.get("status")
         if decision_status == "blocked":
             upsert["status"] = "blocked"
-        elif decision_status == "review" and listing.get("status") in ("draft", "capturing", "submitted", "verifying"):
+        elif decision_status == "review" and listing.get("status") in ("draft", "capturing", "submitted", "verifying", "approved", "published"):
             upsert["status"] = "review"
         elif decision_status == "approved" and listing.get("status") in ("draft", "capturing", "submitted", "verifying", "review"):
             upsert["status"] = "approved"
@@ -406,9 +446,11 @@ async def decision(listing_id: str, user=Depends(get_current_user)):
 @router.post("/{listing_id}/rescore")
 async def rescore(listing_id: str, request: Request, user=Depends(get_current_user)):
     # admin/inspector only
-    if user.get("role") not in ("admin","inspector"):
-        raise HTTPException(status_code=403, detail={"code":"forbidden","message":"Only admin/inspector can rescore"})
-    return await compute_risk(listing_id, request, user)
+    if user.get("role") not in ("admin", "inspector"):
+        raise HTTPException(status_code=403, detail={"code": "forbidden", "message": "Only admin/inspector can rescore"})
+    vision_out = await analyze_images_for_listing(listing_id)
+    risk_payload, _ = await score_listing(listing_id)
+    return {"vision": vision_out, "risk": risk_payload}
 
 # Inspection workflow (R-ADMIN-05)
 @router.post("/{listing_id}/inspection")

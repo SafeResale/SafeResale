@@ -76,14 +76,14 @@ fun formatPrice(value: Double): String {
 
 fun formatDate(ts: Double?): String {
     if (ts == null) return ""
-    return SimpleDateFormat("d MMM yyyy", Locale.ROOT).format(Date((ts * 1000).toLong()))
+    return SimpleDateFormat("d MMM yyyy", Locale.ENGLISH).format(Date((ts * 1000).toLong()))
 }
 
 fun listingStatusLabel(status: String): Pair<String, Color> = when (status) {
     "published", "approved" -> "Active" to ActivateGreen
-    "verifying", "inspection_pending", "submitted" -> "In review" to PendingBlue
+    "review", "verifying", "inspection_pending", "submitted" -> "In review" to PendingBlue
     "sold", "sold_out", "soldOut" -> "Sold" to SoldOutAmber
-    "blocked", "restricted", "deactivated" -> "Inactive" to DeactivateRed
+    "blocked", "restricted", "rejected", "inactive", "deactivated" -> "Inactive" to DeactivateRed
     else -> "Draft" to StatusNeutral
 }
 
@@ -151,3 +151,6 @@ fun timeAgo(ts: Double?): String {
         else -> "${seconds / 604800}w ago"
     }
 }
+
+internal fun canResumeListing(status: String?) =
+    status?.lowercase() in setOf("draft", "capturing", "published", "approved", "review")

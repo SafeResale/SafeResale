@@ -1,5 +1,6 @@
 package com.saferesale.app.ui
 
+import com.saferesale.app.data.marketplace.MarketplaceRepository
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
@@ -77,7 +78,19 @@ private fun guideVector(angle: String): Pair<Offset, Boolean> = when (angle) {
  *  thumbnail. Higher = sharper. Threshold ~100 rejects motion-blur/dark frames
  *  before any bytes leave the device (R-CAPTURE-03). */
 fun laplacianVariance(jpeg: ByteArray): Double {
-    val opts = BitmapFactory.Options().apply { inSampleSize = 8 }
+    val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, boundsOpts)
+    val origW = boundsOpts.outWidth
+    val origH = boundsOpts.outHeight
+    if (origW < 3 || origH < 3) return 0.0
+
+    var sampleSize = 1
+    val maxDim = maxOf(origW, origH)
+    while (maxDim / (sampleSize * 2) >= 600) {
+        sampleSize *= 2
+    }
+
+    val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
     val bmp = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, opts) ?: return 0.0
     val w = bmp.width
     val h = bmp.height
@@ -103,7 +116,7 @@ fun laplacianVariance(jpeg: ByteArray): Double {
     return sumSq / n - mean * mean
 }
 
-const val BLUR_THRESHOLD = 100.0
+const val BLUR_THRESHOLD = 15.0
 
 data class AngleState(val angle: String, val status: String, val detail: String = "")
 // status: pending | captured | uploaded | failed
@@ -172,7 +185,7 @@ private fun AngleGuideCard(angle: String, step: Int) {
             Spacer(Modifier.height(8.dp))
             AngleGuideDiagram(angle)
             Text(
-                "Blur gate ≥ ${BLUR_THRESHOLD.toInt()} runs on-device before upload (R-CAPTURE-03).",
+                "Keep the item in focus and fill the frame.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -188,6 +201,7 @@ fun CaptureScreen(token: String?, listingId: String?, onDone: () -> Unit) {
     var idx by remember { mutableStateOf(0) }
     var states by remember { mutableStateOf(ANGLES.map { AngleState(it, "pending") }) }
     var busy by remember { mutableStateOf(false) }
+    var restoring by remember(listingId) { mutableStateOf(true) }
     var msg by remember { mutableStateOf("") }
     var hasCamPerm by remember {
         mutableStateOf(ctx.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
@@ -201,6 +215,24 @@ fun CaptureScreen(token: String?, listingId: String?, onDone: () -> Unit) {
 
     fun setState(angle: String, status: String, detail: String = "") {
         states = states.map { if (it.angle == angle) it.copy(status = status, detail = detail) else it }
+    }
+
+    LaunchedEffect(listingId, token) {
+        restoring = true
+        try {
+            if (listingId != null) {
+                val existing = MarketplaceRepository.images(token, listingId)
+                    .filter { it.stored_key.isNotBlank() }.map { it.angle }.toSet()
+                states = ANGLES.map { AngleState(it, if (it in existing) "uploaded" else "pending") }
+                idx = ANGLES.indexOfFirst { it !in existing }.takeIf { it >= 0 } ?: 0
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            msg = "Could not load earlier photos. Reopen this draft to retry."
+        } finally {
+            restoring = false
+        }
     }
 
     suspend fun uploadCurrent(bytes: ByteArray, angle: String, mime: String, filename: String) {
@@ -236,7 +268,8 @@ fun CaptureScreen(token: String?, listingId: String?, onDone: () -> Unit) {
             uploadCurrent(bytes, angle, mime, filename)
             val requiredDone = REQUIRED_ANGLES.all { a -> states.any { it.angle == a && it.status == "uploaded" } }
             msg = if (requiredDone) "$angle uploaded — all required angles done, press Done." else "$angle uploaded."
-            if (idx < ANGLES.lastIndex) idx++
+            val missing = states.indexOfFirst { it.angle in REQUIRED_ANGLES && it.status != "uploaded" }
+            if (missing >= 0) idx = missing else if (idx < ANGLES.lastIndex) idx++
         }
     }
 
@@ -307,9 +340,10 @@ fun CaptureScreen(token: String?, listingId: String?, onDone: () -> Unit) {
     val uploaded = states.count { it.status == "uploaded" }
     val requiredUploaded = states.count { it.status == "uploaded" && it.angle in REQUIRED_ANGLES }
     val requiredDone = requiredUploaded >= REQUIRED_ANGLES.size
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         val optionalTag = if (isOptionalAngle(ANGLES[idx])) "  (optional)" else ""
-        Text("Capture ${idx + 1}/8 — ${ANGLES[idx]}$optionalTag", modifier = Modifier.padding(16.dp), style = MaterialTheme.typography.titleLarge)
+        val angleName = ANGLES[idx].replace("_45", " 45 degrees").replaceFirstChar { it.uppercase() }
+        Text("${idx + 1}/8   $angleName$optionalTag", modifier = Modifier.padding(16.dp), style = MaterialTheme.typography.titleMedium)
         Text(
             "Uploaded $requiredUploaded/${REQUIRED_ANGLES.size} required · $uploaded/8 with 45° bonus",
             modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium
@@ -350,12 +384,12 @@ fun CaptureScreen(token: String?, listingId: String?, onDone: () -> Unit) {
             }
         }
         Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-            Button(onClick = { if (idx > 0) idx-- }) { Text("Back") }
-            Button(onClick = { captureAndUpload() }, enabled = !busy && hasCamPerm) {
+            Button(onClick = { idx-- }, enabled = idx > 0 && !busy && !restoring) { Text("Back") }
+            Button(onClick = { captureAndUpload() }, enabled = !busy && !restoring && hasCamPerm && imageCapture != null) {
                 Text(if (busy) "Working…" else "Capture")
             }
-            Button(onClick = { galleryLauncher.launch("image/*") }, enabled = !busy) { Text("Gallery") }
-            Button(onClick = onDone, enabled = requiredDone) { Text("Done") }
+            Button(onClick = { galleryLauncher.launch("image/*") }, enabled = !busy && !restoring) { Text("Gallery") }
+            Button(onClick = onDone, enabled = requiredDone && !busy && !restoring) { Text("Done") }
         }
     }
 }

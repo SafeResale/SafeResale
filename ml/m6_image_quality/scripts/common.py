@@ -19,10 +19,10 @@ HERE = Path(__file__).resolve().parent
 DEFAULT_CONFIG_PATH = HERE.parent / "configs" / "m6.yaml"
 
 _DEFAULT_QUALITY_CONFIG = {
-    "blur_threshold": 250.0,
-    "underexposed_luminance": 85,
-    "overexposed_luminance": 160,
-    "glare_ratio_threshold": 0.059,
+    "blur_threshold": 40.0,
+    "underexposed_luminance": 30,
+    "overexposed_luminance": 225,
+    "glare_ratio_threshold": 0.18,
     "duplicate_hash_distance_threshold": 8,
 }
 
