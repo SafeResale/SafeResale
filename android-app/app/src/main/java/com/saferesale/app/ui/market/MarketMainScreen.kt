@@ -1,5 +1,7 @@
 package com.saferesale.app.ui.market
 
+import com.saferesale.app.ui.theme.BrandInk
+import com.saferesale.app.ui.theme.BrandLime
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -116,9 +118,9 @@ private fun MarketBottomBar(
     onSell: () -> Unit,
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 4.dp,
-        shadowElevation = 10.dp,
+        color = BrandInk,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
         shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         modifier = Modifier.fillMaxWidth()
@@ -161,9 +163,9 @@ private fun MarketBottomBar(
                 Surface(
                     onClick = onSell,
                     shape = CircleShape,
-                    color = TerritoryAccent,
+                    color = BrandLime,
                     shadowElevation = 6.dp,
-                    tonalElevation = 4.dp,
+                    tonalElevation = 0.dp,
                     modifier = Modifier.size(50.dp)
                 ) {
                     Box(
@@ -173,7 +175,7 @@ private fun MarketBottomBar(
                         Icon(
                             Icons.Default.Add,
                             contentDescription = "Post an ad",
-                            tint = Color.White,
+                            tint = BrandInk,
                             modifier = Modifier.size(28.dp)
                         )
                     }
@@ -213,8 +215,8 @@ private fun ModernNavItem(
     modifier: Modifier = Modifier
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val activeColor = TerritoryAccent
-    val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+    val activeColor = BrandLime
+    val inactiveColor = Color(0xFFC1CBC9)
 
     Column(
         modifier = modifier
@@ -230,7 +232,7 @@ private fun ModernNavItem(
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(12.dp))
-                .background(if (selected) activeColor.copy(alpha = 0.12f) else Color.Transparent)
+                .background(if (selected) activeColor.copy(alpha = 0.14f) else Color.Transparent)
                 .padding(horizontal = 12.dp, vertical = 4.dp),
             contentAlignment = Alignment.Center
         ) {

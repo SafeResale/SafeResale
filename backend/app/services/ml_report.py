@@ -47,13 +47,6 @@ async def models_report(listing_id: str) -> dict:
     dets = await db.detections.find({"listing_id": oid}).to_list(100)
     cond = await db.condition_predictions.find_one({"listing_id": oid}, sort=[("created_at", -1)])
     auths = await db.authenticity.find({"listing_id": oid}).to_list(100)
-    if not auths and images:
-        try:
-            from app.api.verification import analyze_authenticity_for_listing
-            auths = await analyze_authenticity_for_listing(str(oid))
-        except Exception:
-            pass
-
     flat: list[dict] = []
     for d in dets:
         if not isinstance(d, dict):
@@ -78,8 +71,8 @@ async def models_report(listing_id: str) -> dict:
     m1 = {
         "id": "m1",
         "name": "Defect Detection",
-        "model": _model(flat),
-        "simulated": _simulated(flat),
+        "model": _model(flat, (cond or {}).get("detector_version", "stub-1.0")),
+        "simulated": _simulated(flat, not (cond or {}).get("detector_version")),
         "verdict": m1_verdict,
         "ok": not findings,
         "items": [{"label": f["label"], "value": _pct(f["confidence"])} for f in findings[:8]],
@@ -97,7 +90,7 @@ async def models_report(listing_id: str) -> dict:
             "items": [],
         }
     else:
-        label = str(cond.get("label") or cond.get("class") or "Good")
+        label = str(cond.get("label") or cond.get("class") or "Unknown")
         probs = cond.get("probabilities") or cond.get("class_probabilities") or {}
         probs = {str(k): float(v or 0) for k, v in probs.items() if isinstance(v, (int, float))}
         top_label, top_prob = (max(probs, key=probs.get), probs[max(probs, key=probs.get)]) if probs else (label, 1.0)
@@ -106,7 +99,7 @@ async def models_report(listing_id: str) -> dict:
             "name": "Condition Classification",
             "model": str(cond.get("model_version") or "stub-1.0"),
             "simulated": bool(cond.get("simulated", True)),
-            "verdict": f"{label} ({_pct(top_prob)})",
+            "verdict": f"{label} ({_pct(top_prob)})" if probs else label,
             "ok": str(label).lower() in ("good", "good_condition"),
             "items": [{"label": str(k), "value": _pct(v)} for k, v in sorted(probs.items(), key=lambda kv: -kv[1])[:3]],
         }

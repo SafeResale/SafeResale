@@ -267,9 +267,9 @@ private fun MyListingCard(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = BorderStroke(1.dp, Color(0x21000000)),
-        elevation = CardDefaults.cardElevation(2.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        elevation = CardDefaults.cardElevation(0.dp),
     ) {
         Column(Modifier.fillMaxWidth()) {
             Row(
@@ -372,14 +372,14 @@ private fun MyListingCard(
                     when {
                         isDraft -> "Draft · Tap to resume listing"
                         isSold -> "Item marked as Sold (hidden from buyers)"
-                        isActive -> "Visible to buyers in marketplace"
+                        isActive -> "Live"
                         listing.status in listOf("review", "submitted", "verifying", "inspection_pending") -> "In review"
                         else -> "Hidden from buyers"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = when {
                         isDraft -> MaterialTheme.colorScheme.onSurfaceVariant
-                        isSold -> Color(0xFFC2410C)
+                        isSold -> TerritoryAccent
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
                     modifier = Modifier.weight(1f),
@@ -439,11 +439,11 @@ private fun MyListingCard(
                             enabled = !isProcessing,
                             shape = RoundedCornerShape(8.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFC2410C)),
-                            border = BorderStroke(1.dp, Color(0xFFC2410C)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = TerritoryAccent),
+                            border = BorderStroke(1.dp, TerritoryAccent),
                         ) {
                             if (isProcessing) {
-                                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = Color(0xFFC2410C))
+                                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = TerritoryAccent)
                                 Spacer(Modifier.width(6.dp))
                                 Text("Updating…", style = MaterialTheme.typography.labelSmall)
                             } else {
@@ -489,19 +489,19 @@ private fun MyListingCard(
                     // For already sold items: display badge and allow removing
                     else {
                         Surface(
-                            color = Color(0xFFFFF7ED),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
                             shape = RoundedCornerShape(6.dp),
                         ) {
                             Row(
                                 Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(Icons.Default.Check, null, tint = Color(0xFFC2410C), modifier = Modifier.size(13.dp))
+                                Icon(Icons.Default.Check, null, tint = TerritoryAccent, modifier = Modifier.size(13.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text(
                                     "Sold",
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = Color(0xFFC2410C),
+                                    color = TerritoryAccent,
                                 )
                             }
                         }

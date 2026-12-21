@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, Request, HTTPException
 from bson import ObjectId
 from app.core.security import get_current_user
 from app.core.db import get_db
+from app.core.config import settings
 from app.services.vision_provider import get_provider
 from app.services import risk as risk_svc
 from app.services.decision import decide_with_stops, badge_for
@@ -62,9 +63,20 @@ async def run_quality(listing_id: str, request: Request, user=Depends(get_curren
     await audit_log(actor_id=ObjectId(user["sub"]), actor_role=user.get("role"), action="verification.run_quality", target_type="listing", target_id=ObjectId(listing_id), ip=request.client.host if request.client else None, request_id=request.headers.get("X-Request-ID"))
     return {"quality_results": images, "simulated": False}
 
+async def _check_verification_access(listing_id, user):
+    db = get_db()
+    if not ObjectId.is_valid(listing_id):
+        raise HTTPException(status_code=404, detail="Listing not found")
+    listing = await db.listings.find_one({"_id": ObjectId(listing_id)})
+    if not listing:
+        raise HTTPException(status_code=404, detail="Listing not found")
+    if str(listing["seller_id"]) != user["sub"] and user.get("role") not in ("admin", "inspector"):
+        raise HTTPException(status_code=403, detail="Only the seller or staff can run verification")
+
+
 @router.post("/{listing_id}/run-vision")
 async def run_vision(listing_id: str, request: Request, user=Depends(get_current_user)):
-    db = get_db()
+    await _check_verification_access(listing_id, user)
     out = await analyze_images_for_listing(listing_id)
     audit_d = {"detections": len(out["detections"])}
     await audit_log(actor_id=ObjectId(user["sub"]), actor_role=user.get("role"), action="verification.run_vision", target_type="listing", target_id=ObjectId(listing_id), detail=audit_d, ip=request.client.host if request.client else None, request_id=request.headers.get("X-Request-ID"))
@@ -83,7 +95,7 @@ async def analyze_authenticity_for_listing(listing_id: str) -> list:
         return []
     import os
     from pathlib import Path
-    sim = os.environ.get("AUTHENTICITY_PROVIDER", "stub").lower() != "real"
+    sim = settings.vision_provider.lower() != "real" and os.environ.get("AUTHENTICITY_PROVIDER", "stub").lower() != "real"
     if sim:
         try:
             try:
@@ -154,21 +166,33 @@ async def analyze_images_for_listing(listing_id: str) -> dict:
     and persist fresh detections / condition predictions. Used by POST
     run-vision and by the system backfill for existing products.
 
-    Guard: if the provider returns zero actual defect detections (e.g. a stub
-    provider), existing detection data is preserved instead of being wiped and
-    replaced by nothing — this keeps previously computed risk values intact.
+    Successful real inference replaces stale results, including a clean scan.
     """
     db = get_db()
     oid = ObjectId(listing_id)
-    provider = get_provider()
     images = await db.listing_images.find({"listing_id": oid}).to_list(100)
     image_inputs = [{"image": img.get("stored_key", ""), "image_id": str(img["_id"])} for img in images]
-    detections = provider.detect_defects(image_inputs) if image_inputs else []
-    condition = provider.classify_condition(image_inputs) if hasattr(provider, "classify_condition") else {"class": "good", "probabilities": {"good": 0.9}}
+    if not image_inputs:
+        raise HTTPException(status_code=422, detail="Upload product photos before verification")
+    try:
+        provider = await asyncio.to_thread(get_provider)
+        if hasattr(provider, "analyze"):
+            detections, condition, authenticity = await asyncio.to_thread(provider.analyze, image_inputs)
+            await db.authenticity.delete_many({"listing_id": oid})
+            await db.authenticity.insert_many([{"listing_id": oid, "created_at": time.time(), **r}
+                                               for r in authenticity])
+        else:
+            detections = await asyncio.to_thread(provider.detect_defects, image_inputs)
+            condition = await asyncio.to_thread(provider.classify_condition, image_inputs)
+            authenticity = await analyze_authenticity_for_listing(listing_id)
+    except Exception as exc:
+        logger.exception("Listing photo analysis failed")
+        raise HTTPException(status_code=503, detail="Photo verification unavailable. Please retry.") from exc
+    condition["photo_ids"] = sorted(im["image_id"] for im in image_inputs)
     mv = getattr(provider, "model_versions", lambda: {})() or {}
     detector_v = mv.get("detector") or ("stub-1.0" if provider.simulated() else "yolo11n-4")
     flat = [det for d in detections for det in d.get("detections", [])]
-    if flat:
+    if flat or not provider.simulated():
         await db.detections.delete_many({"listing_id": oid})
         for d in detections:
             for det in d.get("detections", []):
@@ -178,7 +202,6 @@ async def analyze_images_for_listing(listing_id: str) -> dict:
     if condition is not None:
         await db.condition_predictions.delete_many({"listing_id": oid})
         await db.condition_predictions.insert_one({"listing_id": oid, **condition, "created_at": time.time()})
-    authenticity = await analyze_authenticity_for_listing(listing_id)
     visual_analysis = None
     try:
         from app.services.ai_visual_classifier import classify_listing_images
@@ -196,7 +219,7 @@ async def analyze_images_for_listing(listing_id: str) -> dict:
     except Exception as e:
         logger.warning(f"Visual classification skipped: {e}")
         visual_analysis = {"status": "skipped", "message": "Visual classification skipped"}
-    return {"simulated": provider.simulated(), "detections": detections, "condition": condition, "authenticity": authenticity, "visual_analysis": visual_analysis, "model_versions": {"detector": detector_v, "classifier": mv.get("classifier") or detector_v, "authenticity": "stub-v1" if not authenticity else (authenticity[0].get("model_version") or "n/a"), "visual_classifier": (visual_analysis or {}).get("model_used", "nvidia-llama-3.2-11b-vision")}}
+    return {"simulated": provider.simulated(), "detections": detections, "condition": condition, "authenticity": authenticity, "visual_analysis": visual_analysis, "model_versions": {"detector": detector_v, "classifier": mv.get("classifier") or detector_v, "authenticity": "stub-v1" if not authenticity else (authenticity[0].get("model_version") or "n/a"), "visual_classifier": (visual_analysis or {}).get("model_used") if (visual_analysis or {}).get("status") == "classified" else "unavailable"}}
 
 @router.post("/{listing_id}/run-diagnostics")
 async def run_diagnostics(listing_id: str, request: Request, user=Depends(get_current_user)):
@@ -332,6 +355,7 @@ async def run_anomaly(listing_id: str, request: Request, user=Depends(get_curren
 
 @router.post("/{listing_id}/compute-risk")
 async def compute_risk(listing_id: str, request: Request, user=Depends(get_current_user)):
+    await _check_verification_access(listing_id, user)
     payload, _ = await score_listing(listing_id)
     await audit_log(actor_id=ObjectId(user["sub"]), actor_role=user.get("role"), action="verification.compute_risk", target_type="listing", target_id=ObjectId(listing_id), detail={"risk": payload["adjusted_score"], "decision": payload["decision"]["status"]}, ip=request.client.host if request.client else None, request_id=request.headers.get("X-Request-ID"))
     return payload
@@ -352,6 +376,13 @@ async def score_listing(listing_id: str):
     diag = await db.diagnostics.find_one({"listing_id": oid}, sort=[("created_at", -1)])
     listing = await db.listings.find_one({"_id": oid})
     images = await db.listing_images.find({"listing_id": oid}).to_list(100)
+    if settings.vision_provider.lower() == "real" and (
+        not cond or cond.get("simulated", True)
+        or cond.get("photo_ids") != sorted(str(img["_id"]) for img in images)
+    ):
+        await analyze_images_for_listing(listing_id)
+        dets = await db.detections.find({"listing_id": oid}).to_list(100)
+        cond = await db.condition_predictions.find_one({"listing_id": oid}, sort=[("created_at", -1)])
     # R-RISK-04: confidence reduced when image quality poor
     failed_quality = sum(1 for img in images if not img.get("quality", {}).get("passed", True) or not img.get("server_quality", {}).get("passed", True))
     quality_penalty = failed_quality * 3

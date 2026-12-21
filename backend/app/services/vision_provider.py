@@ -1,17 +1,5 @@
-"""Pluggable vision provider — stub default, real via YoloClipNimProvider when available.
-
-Selection via VISION_PROVIDER:
-  stub  -> always StubProvider (default; also fallback so the app never crashes)
-  real  -> YoloClipNimProvider in this process if ultralytics/torch can import
-           (e.g. backend running inside WSL), otherwise WslVisionProvider which
-           runs the trained YOLO in the WSL ML venv through ml/bridge/analyze.py.
-"""
-from typing import Protocol, List
-
-class VisionProvider(Protocol):
-    def detect_defects(self, images: List[dict]) -> List[dict]: ...
-    def classify_condition(self, images: List[dict]) -> dict: ...
-    def simulated(self) -> bool: ...
+"""Configured vision providers. Real mode never silently substitutes synthetic results."""
+from typing import List
 
 class StubProvider:
     def simulated(self) -> bool:
@@ -65,38 +53,34 @@ class WslVisionProvider:
 
     def classify_condition(self, images: List[dict]) -> dict:
         res = self._run(images)
-        return res.get("condition") or {"label": "Good", "probabilities": {"Good": 1.0}, "simulated": False}
+        if not res.get("condition"):
+            raise RuntimeError("No condition returned")
+        return res["condition"]
 
     def model_versions(self):
         return (self._cache or {}).get("model_versions") or {}
 
 
 def get_provider():
+    from app.core.config import settings
+    mode = settings.vision_provider.strip().lower()
+    if mode == "stub":
+        return StubProvider()
+    if mode != "real":
+        raise ValueError("Unknown vision provider")
     import os
     from pathlib import Path
-    mode = os.environ.get("VISION_PROVIDER", "stub").lower()
-    if mode != "real":
-        return StubProvider()
-    weights = os.environ.get("ML_WEIGHTS_DIR") or os.environ.get("M1_WEIGHTS") or ""
-    if not weights:
-        cand = Path.home() / "safresale-ml" / "m1" / "runs" / "improved-yolo11n-4" / "weights" / "best.pt"
-        if cand.exists():
-            weights = str(cand)
-    # real provider in this process (backend running inside WSL)
-    try:
+    weights = settings.ml_weights_dir or os.getenv("M1_WEIGHTS", "")
+    if weights and Path(weights).is_dir():
+        from app.services.onnx_vision import OnnxVisionProvider
+        return OnnxVisionProvider(weights)
+    if weights and Path(weights).is_file():
         import sys
-        sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "ml" / "m1_defect_detection" / "scripts"))
-        from vision_provider import YoloClipNimProvider  # type: ignore
-        if weights and Path(weights).exists():
-            return YoloClipNimProvider(weights=weights)
-    except Exception:
-        pass
-    # real provider via the WSL ML venv (backend on Windows, models in WSL)
-    try:
-        import subprocess
-        from app.services import wsl
-        if not weights and not Path(weights).exists():
-            pass  # shim resolves the default WSL weights itself when empty
+        scripts = Path(__file__).resolve().parents[3] / "ml" / "m1_defect_detection" / "scripts"
+        if str(scripts) not in sys.path:
+            sys.path.insert(0, str(scripts))
+        from vision_provider import YoloClipNimProvider
+        return YoloClipNimProvider(weights=weights)
+    if os.name == "nt":
         return WslVisionProvider(weights=weights)
-    except Exception:
-        return StubProvider()
+    raise RuntimeError("Set ML_WEIGHTS_DIR to the directory containing the exported models")

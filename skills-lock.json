@@ -1,35 +1,43 @@
 {
-  "version": 1,
   "skills": {
     "design-mobile-apps": {
-      "source": "designed-by-ai/skills",
-      "sourceType": "github",
+      "computedHash": "eec6dae3f26f8f154fe190a53387f0b2eab39aa120932d5c33af7f3284f04b10",
       "skillPath": "skills/design-mobile-apps/SKILL.md",
-      "computedHash": "30bfa26c39e384af50d5ca2a9da7c39e239ce822f5e3fd2a31e8e6b55d3679ac"
+      "source": "designed-by-ai/skills",
+      "sourceType": "github"
     },
     "find-skills": {
-      "source": "vercel-labs/skills",
-      "sourceType": "github",
+      "commit": "fbf1a44bbc4ba991ba6efdba08580f82dbbb8c75",
+      "computedHash": "086d3f24dca49df6242c5f2d432acebbea2bb20e0a3078df6f03edd02347698d",
       "skillPath": "skills/find-skills/SKILL.md",
-      "computedHash": "b146008599c31057cef1c145774cea5d5afb30e8f43fa802e47a4b461419aaaf"
+      "source": "vercel-labs/skills",
+      "sourceType": "github"
     },
     "heroui-migration": {
-      "source": "heroui-inc/heroui",
-      "sourceType": "github",
+      "computedHash": "1a55aad318178c063c663dd724842567560d9b8e6b967559968ebfe03ac98e3b",
       "skillPath": "skills/heroui-migration/SKILL.md",
-      "computedHash": "ff03a6828cfa9556accc64e5e9a46d4b824de331882162b7a36743df9ce83e1a"
+      "source": "heroui-inc/heroui",
+      "sourceType": "github"
     },
     "heroui-native": {
-      "source": "heroui-inc/heroui",
-      "sourceType": "github",
+      "computedHash": "f1769079a8b741a65bcc2a0b052e2d26c3fc5959b43df0a39cdaacffff59558d",
       "skillPath": "skills/heroui-native/SKILL.md",
-      "computedHash": "0c69432d03bb4ab6ce85158631c3d2b05f2efd5c2ddefecca161d7e697054704"
+      "source": "heroui-inc/heroui",
+      "sourceType": "github"
     },
     "heroui-react": {
-      "source": "heroui-inc/heroui",
-      "sourceType": "github",
+      "computedHash": "30701672e3efefe0e1fbeaadd118010d18b697db674d87ac24103e0a470064a9",
       "skillPath": "skills/heroui-react/SKILL.md",
-      "computedHash": "c3633cb324aef2a51a9828c96776897ec2273d8d092cfcfb4dfa754006c7b8df"
+      "source": "heroui-inc/heroui",
+      "sourceType": "github"
+    },
+    "mobile-android-design": {
+      "commit": "ec7a90c03fcb6a453bf79e14de611b23d04c1c53",
+      "computedHash": "55efd53301a7dedb208b426587aa66672e3450449c59f4729340f5fa1b96f7ff",
+      "skillPath": "plugins/ui-design/skills/mobile-android-design/SKILL.md",
+      "source": "wshobson/agents",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }

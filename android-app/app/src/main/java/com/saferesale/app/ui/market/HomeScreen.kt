@@ -1,5 +1,7 @@
 package com.saferesale.app.ui.market
 
+import com.saferesale.app.ui.theme.BrandInk
+import com.saferesale.app.ui.theme.BrandLime
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -133,7 +135,7 @@ fun HomeScreen(
                         .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 10.dp)
                 ) {
                     // Brand Header
-                    HomeHeader()
+                    HomeHeader(actions.onSell)
 
                     Spacer(Modifier.height(8.dp))
 
@@ -244,13 +246,21 @@ fun HomeScreen(
 
 // ── Modern Brand Top Header ─────────────────────────────────────────────────────
 @Composable
-private fun HomeHeader() {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Safe", style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.ExtraBold, letterSpacing = (-1).sp)
-        Text("Resale", style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.ExtraBold, letterSpacing = (-1).sp,
-            color = MaterialTheme.colorScheme.primary)
+private fun HomeHeader(onSell: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(BrandLime),
+            contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.ShoppingBag, null, Modifier.size(23.dp), tint = BrandInk)
+        }
+        Spacer(Modifier.width(8.dp))
+        Text("SafeResale", style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.ExtraBold, letterSpacing = (-1.3).sp)
+        Spacer(Modifier.weight(1f))
+        Surface(onClick = onSell, shape = RoundedCornerShape(50), color = BrandInk,
+            contentColor = BrandLime) {
+            Text("+  Sell", modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold)
+        }
     }
 }
 
@@ -259,10 +269,10 @@ private fun HomeSearchBar(onClick: () -> Unit) {
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .height(50.dp)
+            .height(54.dp)
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
     ) {
         Row(
@@ -281,7 +291,7 @@ private fun HomeSearchBar(onClick: () -> Unit) {
             Text(
                 "Search by item, brand or model",
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f)
             )
 
@@ -325,18 +335,18 @@ private fun CategoryChipItem(
     isSelected: Boolean,
     onClick: () -> Unit
 ) {
-    val bg = if (isSelected) TerritoryAccent else TerritoryAccent.copy(alpha = 0.08f)
-    val contentColor = if (isSelected) Color.White else TerritoryAccent
-    val border = if (isSelected) TerritoryAccent else TerritoryAccent.copy(alpha = 0.16f)
+    val bg = if (isSelected) BrandInk else MaterialTheme.colorScheme.surface
+    val contentColor = if (isSelected) BrandLime else MaterialTheme.colorScheme.onSurface
+    val border = if (isSelected) BrandInk else MaterialTheme.colorScheme.outlineVariant
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(50),
         color = bg,
         border = BorderStroke(1.dp, border),
         modifier = Modifier.clickable(onClick = onClick)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(

@@ -1,4 +1,4 @@
-"""AI Visual Classifier using NVIDIA NIM hosted VLM (meta/llama-3.2-11b-vision-instruct).
+"""AI Visual Classifier using NVIDIA NIM hosted VLM (nvidia/nemotron-3.5-super-vl-120b-a12b).
 
 Classifies uploaded product images to verify:
 1. Whether the image actually contains a vehicle (car, motorcycle, scooter, etc.) vs device/furniture/other.
@@ -24,7 +24,7 @@ from app.core.config import settings
 logger = logging.getLogger(__name__)
 
 DEFAULT_NVIDIA_ENDPOINT = "https://integrate.api.nvidia.com/v1/chat/completions"
-DEFAULT_NVIDIA_MODEL = "meta/llama-3.2-11b-vision-instruct"
+DEFAULT_NVIDIA_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 
 
 def optimize_image_for_vlm(image_bytes: bytes, max_dim: int = 768, quality: int = 85) -> tuple[bytes, str]:
@@ -151,6 +151,9 @@ async def classify_image_bytes(image_bytes: bytes, mime_type: str = "image/jpeg"
         "max_tokens": 400
     }
 
+    if model_name.startswith("nvidia/nemotron-"):
+        payload["chat_template_kwargs"] = {"enable_thinking": False}
+
     headers = {
         "Content-Type": "application/json",
         "Authorization": f"Bearer {key}"
@@ -163,6 +166,8 @@ async def classify_image_bytes(image_bytes: bytes, mime_type: str = "image/jpeg"
             if resp.status_code == 200:
                 data = resp.json()
                 raw_text = data["choices"][0]["message"]["content"]
+                if not raw_text:
+                    raise ValueError("No visual assessment returned")
                 parsed = parse_json_from_response(raw_text)
                 
                 # Normalize values
@@ -177,7 +182,7 @@ async def classify_image_bytes(image_bytes: bytes, mime_type: str = "image/jpeg"
                     parsed["detected_category"] = "car"
                     parsed["vehicle_type"] = "car"
 
-                parsed["confidence"] = float(parsed.get("confidence") or 0.85)
+                parsed["confidence"] = float(parsed.get("confidence") or 0)
                 parsed["model_used"] = model_name
                 parsed["status"] = "classified"
                 return parsed

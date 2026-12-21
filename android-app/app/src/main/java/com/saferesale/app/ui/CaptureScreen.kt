@@ -379,7 +379,7 @@ fun CaptureScreen(token: String?, listingId: String?, onDone: () -> Unit) {
                 ListItem(
                     headlineContent = { Text(if (isOptionalAngle(s.angle)) "${s.angle} (optional)" else s.angle) },
                     supportingContent = { s.detail.takeIf { it.isNotEmpty() }?.let { Text(it) } },
-                    trailingContent = { Badge(containerColor = color) { Text(s.status) } }
+                    trailingContent = { Badge(containerColor = color, contentColor = androidx.compose.ui.graphics.Color.White) { Text(s.status) } }
                 )
             }
         }

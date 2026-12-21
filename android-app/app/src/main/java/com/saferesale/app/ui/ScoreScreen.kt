@@ -68,12 +68,7 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
             try {
                 val auth = "Bearer $token"
                 phase = "1/4 Running vision (defects + condition)…"
-                vision = try {
-                    ApiClient.service.runVision(listingId, auth)
-                } catch (ve: Exception) {
-                    android.util.Log.w("ScoreScreen", "runVision skipped or timed out: ${ve.message}")
-                    null
-                }
+                vision = ApiClient.service.runVision(listingId, auth)
                 phase = "2/4 Computing risk…"
                 risk = ApiClient.service.computeRisk(listingId, auth)
                 phase = "3/4 Fetching synced results…"
@@ -227,9 +222,14 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
 
         Card(Modifier.fillMaxWidth().padding(top = 4.dp)) {
             Column(Modifier.padding(16.dp)) {
-                Text("Photos & vision", style = MaterialTheme.typography.titleMedium)
-                Text("Photos: ${(images["count"] as? Number)?.toInt() ?: 0}/8 angles (${((images["angles"] as? List<*>) ?: emptyList<Any>()).size} covered — 6 required, 45° optional)")
-                Text("Condition: ${condition["class"] ?: condition["label"] ?: "…"}")
+                Text("Photo checks", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                Text("${(images["count"] as? Number)?.toInt() ?: 0} photos analysed", style = MaterialTheme.typography.bodyMedium)
+                Text("Condition: ${condition["label"] ?: condition["class"] ?: "Pending"}", style = MaterialTheme.typography.bodyMedium)
+                val visual = vision?.get("visual_analysis") as? Map<*, *>
+                if (visual?.get("status") == "skipped") {
+                    Text("Automatic product identification unavailable", style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
 
@@ -299,7 +299,7 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
         if (decision.isNotEmpty()) {
             val status = decision["status"] as? String ?: "review"
             val color = when (status) {
-                "approved" -> MaterialTheme.colorScheme.primary
+                "approved" -> MaterialTheme.colorScheme.onSurface
                 "blocked" -> MaterialTheme.colorScheme.error
                 else -> MaterialTheme.colorScheme.tertiary
             }
@@ -309,7 +309,7 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
 
             Card(
                 Modifier.fillMaxWidth().padding(top = 12.dp),
-                colors = CardDefaults.cardColors(containerColor = color.copy(alpha = 0.12f)),
+                colors = CardDefaults.cardColors(containerColor = if (status == "approved") MaterialTheme.colorScheme.primaryContainer else color.copy(alpha = 0.12f)),
                 border = BorderStroke(1.5.dp, color.copy(alpha = 0.5f))
             ) {
                 Column(Modifier.padding(16.dp)) {
@@ -327,9 +327,9 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = when (status) {
-                                "approved" -> "Verification Decision: Approved"
-                                "blocked" -> "Verification Decision: In Review"
-                                else -> "Verification Decision: In Review"
+                                "approved" -> "Listing approved"
+                                "blocked" -> "Listing blocked"
+                                else -> "In review"
                             },
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,

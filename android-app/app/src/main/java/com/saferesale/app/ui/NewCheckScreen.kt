@@ -1,5 +1,7 @@
 package com.saferesale.app.ui
 
+import com.saferesale.app.ui.theme.BrandInk
+import com.saferesale.app.ui.theme.BrandLime
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -260,12 +262,12 @@ fun NewCheckScreen(
                 title = {
                     Column {
                         Text(
-                            "Post an Ad",
+                            "Sell an item",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            "Step 1 of 3: Listing details",
+                            "Step 1 of 3",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -313,6 +315,7 @@ fun NewCheckScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
+                        .imePadding()
                         .padding(horizontal = 20.dp, vertical = 14.dp)
                 ) {
                     if (msg.isNotEmpty()) {
@@ -425,7 +428,7 @@ fun NewCheckScreen(
                             )
                         } else {
                             Text(
-                                "Continue to Photo Verification",
+                                "Continue to photos",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color.White
@@ -451,70 +454,18 @@ fun NewCheckScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // ── Step Progress Indicator ─────────────────────────────────────────────
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-                ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "Listing Progress",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = TerritoryAccent
-                        )
-                        Text(
-                            "1 of 3 Steps",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Details", "Photos", "Verification").forEachIndexed { index, label ->
+                    Column(Modifier.weight(1f)) {
+                        Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(4.dp))
+                            .background(if (index == 0) BrandLime else MaterialTheme.colorScheme.outlineVariant))
+                        Text(label, Modifier.padding(top = 7.dp), style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (index == 0) FontWeight.Bold else FontWeight.Medium,
+                            color = if (index == 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(5.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(TerritoryAccent)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(5.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                        )
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(5.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "Details   /   Photos   /   Verification",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
             }
 
-            // ── Category Selection ──────────────────────────────────────────────────
             Card(
                 shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -550,9 +501,9 @@ fun NewCheckScreen(
                     ) {
                         items(CHECK_CATEGORIES) { c ->
                             val isSelected = category == c
-                            val bg = if (isSelected) TerritoryAccent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                            val border = if (isSelected) TerritoryAccent else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                            val contentColor = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface
+                            val bg = if (isSelected) BrandLime else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                            val border = if (isSelected) BrandLime else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            val contentColor = if (isSelected) BrandInk else MaterialTheme.colorScheme.onSurface
 
                             Column(
                                 modifier = Modifier
@@ -619,7 +570,7 @@ fun NewCheckScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            "Ad Information",
+                            "Product details",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -936,7 +887,7 @@ fun NewCheckScreen(
                     OutlinedTextField(
                         value = title,
                         onValueChange = { title = it },
-                        label = { Text("Ad Title *") },
+                        label = { Text("Listing title *") },
                         placeholder = { Text("e.g. iPhone 14 Pro 128GB Deep Purple") },
                         singleLine = true,
                         leadingIcon = {

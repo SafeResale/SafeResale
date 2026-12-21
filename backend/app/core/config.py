@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     rc_gemini_api_key: str = ""
     nvapi_key: str = ""
     nvidia_api_key: str = ""
-    nvidia_model: str = "meta/llama-3.2-11b-vision-instruct"
+    nvidia_model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
     nvidia_endpoint: str = "https://integrate.api.nvidia.com/v1/chat/completions"
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")

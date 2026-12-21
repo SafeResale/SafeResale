@@ -213,7 +213,7 @@ private fun KycIntroStep(onContinue: () -> Unit, onSkip: () -> Unit) {
             .padding(horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Spacer(Modifier.height(32.dp))
+        Spacer(Modifier.height(16.dp))
 
         Box(
             Modifier
@@ -259,7 +259,7 @@ private fun KycIntroStep(onContinue: () -> Unit, onSkip: () -> Unit) {
             body = "We never store your raw ID number — only a hashed reference is used for fraud detection. It is never shared.",
         )
 
-        Spacer(Modifier.height(32.dp))
+        Spacer(Modifier.height(16.dp))
 
         Surface(
             shape = RoundedCornerShape(10.dp),
@@ -285,8 +285,8 @@ private fun KycIntroStep(onContinue: () -> Unit, onSkip: () -> Unit) {
         ) {
             Text("Verify my identity")
         }
-        TextButton(onClick = onSkip, modifier = Modifier.padding(top = 4.dp, bottom = 16.dp)) {
-            Text("Skip for now", color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.45f))
+        TextButton(onClick = onSkip, modifier = Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
+            Text("Skip for now", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

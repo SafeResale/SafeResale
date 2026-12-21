@@ -6,11 +6,17 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-// Using system font families to ensure zero-dependency build.
-// To add Inter + Space Grotesk: Android Studio → Resource Manager → Font → Download from Google Fonts.
-// Then replace FontFamily.Default with your custom font families.
-val HeadingFamily = FontFamily.Default
-val BodyFamily    = FontFamily.Default
+import androidx.compose.ui.text.font.Font
+import com.saferesale.app.R
+
+val HeadingFamily = FontFamily(
+    Font(R.font.manrope_400, FontWeight.Normal),
+    Font(R.font.manrope_500, FontWeight.Medium),
+    Font(R.font.manrope_600, FontWeight.SemiBold),
+    Font(R.font.manrope_700, FontWeight.Bold),
+    Font(R.font.manrope_800, FontWeight.ExtraBold),
+)
+val BodyFamily = HeadingFamily
 
 val CoreVTypography = Typography(
     displayLarge  = TextStyle(fontFamily = HeadingFamily, fontWeight = FontWeight.Bold,     fontSize = 57.sp, lineHeight = 64.sp),

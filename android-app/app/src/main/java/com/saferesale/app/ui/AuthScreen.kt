@@ -1,5 +1,7 @@
 package com.saferesale.app.ui
 
+import com.saferesale.app.ui.theme.BrandInk
+import com.saferesale.app.ui.theme.BrandLime
 import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -226,13 +228,13 @@ fun AuthScreen(onAuthed: (String) -> Unit) {
                 painter = painterResource(R.mipmap.ic_launcher_round),
                 contentDescription = "SafeResale",
                 modifier = Modifier
-                    .size(72.dp)
+                    .size(118.dp)
                     .clip(RoundedCornerShape(20.dp))
             )
             Spacer(Modifier.height(20.dp))
-            Text("SafeResale", style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold))
+            Text("Welcome", style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.ExtraBold))
             Text(
-                "Trusted pre-owned devices",
+                "Find your next pre-owned favourite",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f)
             )
@@ -240,7 +242,7 @@ fun AuthScreen(onAuthed: (String) -> Unit) {
 
             if (step == "phone") {
                 Text(
-                    "Enter your phone number to continue",
+                    "Phone number",
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.align(Alignment.Start)
                 )
