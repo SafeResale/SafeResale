@@ -9,7 +9,7 @@ import httpx
 from pydantic import BaseModel
 
 from app.core.config import settings
-from app.core.listing_status import PUBLIC_STATUSES
+from app.core.listing_status import available_to_buyers
 from app.core.db import get_db
 from app.core.security import get_current_user, require_role
 
@@ -253,7 +253,7 @@ async def create_order(body: CreateEscrowIn, user=Depends(get_current_user)):
     if not listing:
         raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Listing not found"})
 
-    if listing.get("status") not in PUBLIC_STATUSES:
+    if not await available_to_buyers(db, listing):
         raise HTTPException(status_code=409, detail={"code": "unavailable", "message": "Listing no longer available"})
 
     seller_id = listing.get("seller_id")

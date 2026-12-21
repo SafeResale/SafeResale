@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -12,9 +12,7 @@ from app.api import listings
 def inventory(monkeypatch):
     db = MagicMock()
     monkeypatch.setattr(listings, "get_db", lambda: db)
-    db.listings.count_documents = AsyncMock(return_value=0)
-    cursor = db.listings.find.return_value.sort.return_value
-    cursor.skip.return_value.limit.return_value.to_list = AsyncMock(return_value=[])
+    db.listings.aggregate.return_value.to_list = AsyncMock(return_value=[{"count": [], "items": []}])
     return db.listings
 
 
@@ -23,16 +21,19 @@ def test_marketplace_has_no_owner_or_role_exception(inventory, role):
     user = {"sub": str(ObjectId()), "role": role}
     asyncio.run(listings.list_listings(category="phone", user=user))
     query = {"category": "phone", "status": {"$in": ["approved", "published"]}}
-    inventory.count_documents.assert_awaited_once_with(query)
-    inventory.find.assert_called_once_with(query)
+    pipeline = inventory.aggregate.call_args.args[0]
+    assert pipeline[0] == {"$match": query}
+    assert {"$match": {"_complete": True}} in pipeline[:-1]
+    assert "$facet" in pipeline[-1]
 
 
 def test_literal_search_and_sort_before_paging(inventory):
     asyncio.run(listings.list_listings(search="a+", sort="price_low", user={}))
-    query = inventory.find.call_args.args[0]
+    pipeline = inventory.aggregate.call_args.args[0]
+    query = pipeline[0]["$match"]
     assert query["$or"] == [{field: {"$regex": r"a\+", "$options": "i"}}
                             for field in ("title", "brand", "model")]
-    inventory.find.return_value.sort.assert_called_once_with([("price", 1), ("_id", -1)])
+    assert pipeline[-1]["$facet"]["items"][0] == {"$sort": {"price": 1, "_id": -1}}
 
 
 @pytest.mark.parametrize("status", ["blocked", "review", "deleted", "sold", "draft", None])
@@ -104,3 +105,11 @@ def test_submit_checks_current_status_atomically(inventory):
         asyncio.run(listings.submit(str(ObjectId()), None, user={"sub": str(ObjectId())}))
     assert exc.value.status_code == 409
     assert inventory.update_one.call_args.args[0]["status"] == {"$in": ["draft", "capturing"]}
+
+
+@pytest.mark.parametrize("last,expected", [("bottom", True), ("front_45", False), ("front", False)])
+def test_legacy_approval_requires_all_six_faces(last, expected):
+    db = MagicMock()
+    db.listing_images.distinct = AsyncMock(return_value=["front", "back", "left", "right", "top", last])
+    item = {"_id": ObjectId(), "status": "approved"}
+    assert asyncio.run(listings.available_to_buyers(db, item)) is expected

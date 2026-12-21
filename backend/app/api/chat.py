@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from pydantic import BaseModel
 from pymongo.errors import DuplicateKeyError
 
-from app.core.listing_status import PUBLIC_STATUSES
+from app.core.listing_status import available_to_buyers
 from app.core.db import get_db
 from app.core.security import get_current_user
 
@@ -129,7 +129,7 @@ async def send_message(listing_id: str, body: SendIn, request: Request, user=Dep
     # Find or create thread
     filt = {"listing_id": lid, "buyer_id": buyer_id}
     thread = await db.chat_threads.find_one(filt)
-    if listing.get("status") not in PUBLIC_STATUSES and (thread is None or body.offer_price is not None):
+    if (thread is None or body.offer_price is not None) and not await available_to_buyers(db, listing):
         raise HTTPException(status_code=409, detail={"code": "unavailable", "message": "Listing no longer available"})
     is_new = thread is None
     if thread is None:

@@ -3,7 +3,7 @@ import secrets
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from bson import ObjectId
-from app.core.listing_status import PUBLIC_STATUSES
+from app.core.listing_status import PUBLIC_STATUSES, available_to_buyers, photo_coverage_stages
 from app.core.db import get_db
 from app.core.security import get_current_user
 from app.core.audit import log as audit_log
@@ -326,8 +326,14 @@ async def categories():
 async def my_listings(user=Depends(get_current_user)):
     """Current user's own listings (any status), newest first."""
     db = get_db()
-    items = await db.listings.find({"seller_id": ObjectId(user["sub"]), "status": {"$ne": "deleted"}}).sort("created_at", -1).to_list(100)
+    items = await db.listings.aggregate([
+        {"$match": {"seller_id": ObjectId(user["sub"]), "status": {"$ne": "deleted"}}},
+        {"$sort": {"created_at": -1}}, {"$limit": 100},
+        *photo_coverage_stages(),
+    ]).to_list(100)
     for it in items:
+        if not it.pop("_complete") and it.get("status") in PUBLIC_STATUSES:
+            it["status"] = "capturing"
         it["_id"] = str(it["_id"])
         it["seller_id"] = str(it["seller_id"])
         it["trust"] = _trust_rating(it)
@@ -341,7 +347,8 @@ async def get_listing(listing_id: str, user=Depends(get_current_user)):
         raise HTTPException(status_code=404, detail={"code":"not_found","message":"Listing not found"})
     # Owner/admin/inspector can see anything; other users cannot see
     # draft/blocked/rejected listings.
-    if doc.get("status") not in PUBLIC_STATUSES and str(doc.get("seller_id")) != user["sub"] and user.get("role") not in ("admin", "inspector"):
+    if (str(doc.get("seller_id")) != user["sub"] and user.get("role") not in ("admin", "inspector")
+            and not await available_to_buyers(db, doc)):
         raise HTTPException(status_code=403, detail={"code":"forbidden","message":"Not authorized"})
     doc["_id"] = str(doc["_id"])
     doc["seller_id"] = str(doc["seller_id"])
@@ -396,8 +403,20 @@ async def list_listings(category: str | None = None, page: int = 1, page_size: i
                     for field in ("title", "brand", "model")]
     order = {"price_low": ("price", 1), "price_high": ("price", -1)}
     ordering = [order.get(sort, ("created_at", -1)), ("_id", -1)]
-    total = await db.listings.count_documents(q)
-    items = await db.listings.find(q).sort(ordering).skip((page-1)*page_size).limit(page_size).to_list(page_size)
+    if page < 1 or not 1 <= page_size <= 100:
+        raise HTTPException(status_code=422, detail="Invalid page or page size")
+    result = await db.listings.aggregate([
+        {"$match": q},
+        *photo_coverage_stages(),
+        {"$match": {"_complete": True}},
+        {"$project": {"_complete": 0}},
+        {"$facet": {
+            "count": [{"$count": "total"}],
+            "items": [{"$sort": dict(ordering)}, {"$skip": (page-1)*page_size}, {"$limit": page_size}],
+        }},
+    ]).to_list(1)
+    items = result[0]["items"]
+    total = next((row["total"] for row in result[0]["count"]), 0)
     for it in items:
         it["_id"] = str(it["_id"])
         it["seller_id"] = str(it["seller_id"])

@@ -1,11 +1,14 @@
 """Decision engine — hard stops + bands + badge per 02-requirements.md R-DECISION."""
 
+from app.core.listing_status import REQUIRED_ANGLES
+
+
 def hard_stops(listing: dict, images: list[dict], detections: list[dict], visual_analysis: dict | None = None) -> list[dict]:
     stops = []
     # missing required angles: the six canonical faces are mandatory, the two
     # 45° angles are optional bonus coverage (front_45 / back_45 do not count
     # towards the requirement, so a 6-angle capture is complete).
-    required_angles = {"front", "back", "left", "right", "top", "bottom"}
+    required_angles = REQUIRED_ANGLES
     angles = {img.get("angle") for img in images}
     covered = angles & required_angles
     if len(covered) < len(required_angles):
