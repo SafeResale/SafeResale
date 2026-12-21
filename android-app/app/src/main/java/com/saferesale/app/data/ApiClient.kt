@@ -1,7 +1,6 @@
 package com.saferesale.app.data
 
 import android.content.Context
-import android.os.Build
 import android.util.Log
 import com.saferesale.app.BuildConfig
 import com.saferesale.app.domain.model.ContactRequest
@@ -184,17 +183,7 @@ object ApiClient {
     private const val TAG = "ApiClient"
     private val log = HttpLoggingInterceptor().apply { level = if (BuildConfig.DEBUG) HttpLoggingInterceptor.Level.BASIC else HttpLoggingInterceptor.Level.NONE }
 
-    /** Backend root. Real devices reach the dev machine over Wi-Fi (LAN IP);
-     * emulators use the host loopback 10.0.2.2. */
-    val baseUrl: String = run {
-        val isEmulator = Build.FINGERPRINT.startsWith("generic") ||
-            Build.MODEL.contains("Emulator") ||
-            Build.MODEL.contains("Android SDK built for x86") ||
-            Build.HARDWARE.contains("goldfish") ||
-            Build.HARDWARE.contains("ranchu") ||
-            Build.BRAND.startsWith("generic")
-        if (isEmulator) BuildConfig.EMULATOR_API_BASE_URL else BuildConfig.API_BASE_URL
-    }
+    val baseUrl: String = BuildConfig.API_BASE_URL.trimEnd('/')
 
     private var authInterceptor: AuthInterceptor? = null
     private var http: OkHttpClient? = null

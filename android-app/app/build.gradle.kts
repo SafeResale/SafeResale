@@ -56,8 +56,9 @@ android {
         vectorDrawables {
             useSupportLibrary = true
         }
-        buildConfigField("String", "API_BASE_URL", "\"$defaultBaseUrl\"")
-        buildConfigField("String", "EMULATOR_API_BASE_URL", "\"$defaultBaseUrl\"")
+        // A non-constant Java initializer keeps Kotlin from inlining a previous
+        // build's URL when switching -PapiBaseUrl without a clean build.
+        buildConfigField("String", "API_BASE_URL", "String.valueOf(\"$defaultBaseUrl\")")
     }
     buildTypes {
         release {
