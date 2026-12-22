@@ -1,6 +1,8 @@
 package com.saferesale.app.ui.market
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -59,8 +61,8 @@ fun ContactScreen(
         Column(
             Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .padding(20.dp),
+                .padding(padding).imePadding()
+                .verticalScroll(rememberScrollState()).padding(20.dp),
         ) {
             if (sent) {
                 Column(
@@ -79,13 +81,11 @@ fun ContactScreen(
                     Button(onClick = onBack) { Text("Back to listing") }
                 }
             } else {
-                Card(colors = CardDefaults.cardColors(containerColor = TealAccent.copy(alpha = 0.12f))) {
-                    Text(
-                        "About: $listingTitle",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(14.dp),
-                    )
+                com.saferesale.app.ui.components.InkPanel {
+                    Column(Modifier.padding(18.dp)) {
+                        Text("ASK ABOUT", color = com.saferesale.app.ui.theme.BrandLime, style = MaterialTheme.typography.labelMedium)
+                        Text(listingTitle, style = MaterialTheme.typography.titleLarge)
+                    }
                 }
                 Spacer(Modifier.height(16.dp))
                 OutlinedTextField(

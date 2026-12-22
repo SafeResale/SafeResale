@@ -39,6 +39,7 @@ fun MarketMainScreen(
     onOpenListing: (String) -> Unit,
     onExplore: (String?) -> Unit,
     onLogout: () -> Unit,
+    onVerifySeller: () -> Unit,
     initialCategory: String?,
     onOpenThread: (String) -> Unit = onOpenListing,
     onDiagnoseDevice: (() -> Unit)? = null,
@@ -84,7 +85,7 @@ fun MarketMainScreen(
                 )
             }
             composable("inbox") {
-                InboxScreen(token = token, onStartCheck = onStartCheck, onOpenThread = onOpenThread)
+                InboxScreen(token = token, onStartCheck = { go("home") }, onOpenThread = onOpenThread)
             }
             composable("myads") {
                 MyAdsScreen(
@@ -96,6 +97,7 @@ fun MarketMainScreen(
             }
             composable("profile") {
                 ProfileScreen(
+                    onVerifySeller = onVerifySeller,
                     token = token,
                     onOpenListing = onOpenListing,
                     onNewCheck = onStartCheck,

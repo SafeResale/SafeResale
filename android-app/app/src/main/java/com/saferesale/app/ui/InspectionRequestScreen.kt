@@ -90,7 +90,7 @@ fun InspectionRequestScreen(
             TopAppBar(
                 title = {
                     Text(
-                        if (isTrackingMode) "Live Inspection Tracker" else "Book an Inspection",
+                        if (isTrackingMode) "Track inspection" else "Book inspection",
                         fontWeight = FontWeight.Bold,
                     )
                 },
@@ -113,10 +113,10 @@ fun InspectionRequestScreen(
                 ),
             )
         },
-        containerColor = Color(0xFFF6F5FA),
+        containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
             if (!isTrackingMode) {
-                Surface(color = Color.White, shadowElevation = 8.dp) {
+                Surface(modifier = Modifier.navigationBarsPadding().imePadding(), color = MaterialTheme.colorScheme.surface, shadowElevation = 3.dp) {
                     if (isOwnListing) {
                         Box(
                             modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -163,7 +163,7 @@ fun InspectionRequestScreen(
                             } else {
                                 Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Confirm inspection request", fontWeight = FontWeight.Bold)
+                                Text("Request inspection", fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -276,7 +276,7 @@ private fun LiveInspectionTrackerView(
 
     // Live Status Banner
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(22.dp),
         color = Color.White,
         border = BorderStroke(1.dp, Color(0x21000000)),
         shadowElevation = 2.dp,
@@ -443,7 +443,7 @@ private fun LiveInspectionTrackerView(
     if (statusIndex >= 2) {
         Spacer(Modifier.height(14.dp))
         Surface(
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(22.dp),
             color = Color.White,
             border = BorderStroke(1.dp, Color(0x21000000)),
         ) {
@@ -492,7 +492,7 @@ private fun LiveInspectionTrackerView(
                     ) {
                         Icon(Icons.Default.Star, contentDescription = null, tint = Color(0xFFFFB800), modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(3.dp))
-                        Text("4.9 Rating • 120+ Audits", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                        Text("Assigned inspector", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -503,7 +503,7 @@ private fun LiveInspectionTrackerView(
     if (status == "completed" && findings != null) {
         Spacer(Modifier.height(14.dp))
         Surface(
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(22.dp),
             color = Color.White,
             border = BorderStroke(1.dp, ActivateGreen.copy(alpha = 0.3f)),
         ) {
@@ -609,15 +609,15 @@ private fun BookingFormView(
             val isSelected = option == date
             Surface(
                 onClick = { onDateChange(option) },
-                shape = RoundedCornerShape(12.dp),
-                color = if (isSelected) TerritoryAccent else Color.White,
+                shape = RoundedCornerShape(17.dp),
+                color = if (isSelected) com.saferesale.app.ui.theme.BrandLime else MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, if (isSelected) TerritoryAccent else Color(0x22000000)),
             ) {
                 Text(
                     option,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (isSelected) Color.White else Color.Black,
+                    color = if (isSelected) TerritoryAccent else MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.Bold,
                 )
             }
@@ -648,16 +648,11 @@ private fun BookingFormView(
 
 @Composable
 private fun header(listing: MarketListing) {
-    Surface(shape = RoundedCornerShape(16.dp), color = Color.White) {
-        Column(Modifier.fillMaxWidth().padding(14.dp)) {
-            Text(listing.title.ifBlank { "Device" }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 2)
-            Spacer(Modifier.height(4.dp))
-            Text(
-                formatPrice(listing.price),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = TerritoryAccent,
-            )
+    com.saferesale.app.ui.components.InkPanel {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("INSPECTION FOR", style = MaterialTheme.typography.labelMedium, color = com.saferesale.app.ui.theme.BrandLime)
+            Text(listing.title.ifBlank { "Device" }, style = MaterialTheme.typography.headlineSmall, color = Color.White)
+            Text(formatPrice(listing.price), style = MaterialTheme.typography.titleMedium, color = Color.White)
         }
     }
 }

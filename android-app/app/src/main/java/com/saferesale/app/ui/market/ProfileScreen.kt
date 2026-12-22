@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import com.saferesale.app.ui.theme.BrandLime
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,6 +53,7 @@ fun ProfileScreen(
     onNewCheck: () -> Unit,
     onMyAds: () -> Unit,
     onLogout: () -> Unit,
+    onVerifySeller: () -> Unit,
     onDiagnoseDevice: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -86,8 +88,8 @@ fun ProfileScreen(
         topBar = {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 2.dp,
-                shadowElevation = 2.dp,
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -99,7 +101,7 @@ fun ProfileScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "Account Profile",
+                        "Profile",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                     )
@@ -133,28 +135,12 @@ fun ProfileScreen(
                 )
             }
 
-            // ── Quick Trust & Seller Overview ───────────────────────────────────────
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    QuickStatCard(
-                        title = "Seller KYC",
-                        value = if (isKycDone) "Approved" else "Pending",
-                        icon = Icons.Default.VerifiedUser,
-                        color = if (isKycDone) ActivateGreen else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
             // ── Group 1: Marketplace Actions ────────────────────────────────────────
             item {
                 SettingsSection(title = "Marketplace") {
                     ModernMenuTile(
                         icon = Icons.Default.PostAdd,
-                        title = "Post a New Ad",
+                        title = "Sell an item",
                         subtitle = "List any pre-owned item with AI verification",
                         tint = TerritoryAccent,
                         onClick = onNewCheck
@@ -162,7 +148,7 @@ fun ProfileScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                     ModernMenuTile(
                         icon = Icons.AutoMirrored.Filled.List,
-                        title = "My Ads & Listings",
+                        title = "My listings",
                         subtitle = "Manage active listings and drafts",
                         tint = TerritoryAccent,
                         onClick = onMyAds
@@ -171,7 +157,7 @@ fun ProfileScreen(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                         ModernMenuTile(
                             icon = Icons.Default.Devices,
-                            title = "Diagnose This Device",
+                            title = "Test this device",
                             subtitle = "Enter pairing token to run hardware diagnostics",
                             tint = TerritoryAccent,
                             onClick = onDiagnoseDevice
@@ -185,21 +171,18 @@ fun ProfileScreen(
                 SettingsSection(title = "Account & Verification") {
                     ModernMenuTile(
                         icon = Icons.Default.Verified,
-                        title = "DigiLocker KYC Status",
-                        subtitle = if (isKycDone) "Seller verification approved" else "Verify legal identity to unlock seller badge",
+                        title = if (isKycDone) "Seller check complete" else "Verify seller identity",
+                        subtitle = if (isKycDone) "DigiLocker demo completed" else "Try the DigiLocker demo",
                         tint = if (isKycDone) ActivateGreen else TerritoryAccent,
                         onClick = {
-                            scope.launch {
-                                snackbarHostState.showSnackbar(
-                                    if (isKycDone) "KYC verified: $name" else "Start KYC from sell ad flow."
-                                )
-                            }
+                            if (isKycDone) scope.launch { snackbarHostState.showSnackbar("DigiLocker demo completed") }
+                            else onVerifySeller()
                         }
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                     ModernMenuTile(
                         icon = Icons.Default.Edit,
-                        title = "Edit Display Details",
+                        title = "Edit profile",
                         subtitle = "Update display name & phone number",
                         tint = TerritoryAccent,
                         onClick = { editing = true }
@@ -393,105 +376,18 @@ private fun ModernProfileHeroCard(
     isKycDone: Boolean,
     onEdit: () -> Unit
 ) {
-    Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-        elevation = CardDefaults.cardElevation(2.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(18.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Box(
-                Modifier
-                    .size(76.dp)
-                    .clip(CircleShape)
-                    .background(TerritoryAccent.copy(alpha = 0.12f))
-                    .border(2.dp, TerritoryAccent.copy(alpha = 0.35f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                val initial = name.firstOrNull()?.uppercaseChar()?.toString()
-                    ?: profileState?.name?.firstOrNull()?.uppercaseChar()?.toString()
-                    ?: "U"
-                Text(
-                    text = initial,
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = TerritoryAccent
-                )
+    com.saferesale.app.ui.components.InkPanel(Modifier.clickable(onClick = onEdit)) {
+        Row(Modifier.fillMaxWidth().padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+            val displayName = name.ifBlank { profileState?.name ?: "SafeResale member" }
+            Box(Modifier.size(66.dp).clip(CircleShape).background(BrandLime), contentAlignment = Alignment.Center) {
+                Text(displayName.take(1).uppercase(), color = TerritoryAccent, style = MaterialTheme.typography.headlineMedium)
             }
-
-            Spacer(Modifier.height(12.dp))
-
-            Text(
-                text = name.ifBlank { profileState?.name ?: "SafeResale Member" },
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-            )
-
-            Spacer(Modifier.height(2.dp))
-
-            Text(
-                text = profileState?.email ?: "Verified Account",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            if (isKycDone) {
-                Spacer(Modifier.height(10.dp))
-                Surface(
-                    color = ActivateGreen.copy(alpha = 0.12f),
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, ActivateGreen.copy(alpha = 0.35f))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Default.Verified,
-                            contentDescription = null,
-                            tint = ActivateGreen,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            "VERIFIED SELLER",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = ActivateGreen
-                        )
-                    }
-                }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(displayName, style = MaterialTheme.typography.titleLarge, color = Color.White)
+                profileState?.email?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(.8f)) }
+                Text(if (isKycDone) "Seller check complete" else "Edit profile", style = MaterialTheme.typography.labelLarge, color = BrandLime)
             }
-        }
-    }
-}
-
-@Composable
-private fun QuickStatCard(
-    title: String,
-    value: String,
-    icon: ImageVector,
-    color: Color,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-        modifier = modifier
-    ) {
-        Column(
-            modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.height(4.dp))
-            Text(value, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)
-            Text(title, style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }
     }
 }

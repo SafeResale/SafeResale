@@ -14,6 +14,7 @@ import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sell
 import androidx.compose.material.icons.filled.CheckCircle
@@ -28,6 +29,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import com.saferesale.app.ui.theme.BrandInk
+import com.saferesale.app.ui.theme.BrandLime
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -85,88 +88,44 @@ fun InboxScreen(
         }
     }
 
-    val filteredThreads = remember(threads, selectedFilter) {
+    var query by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
+    val filteredThreads = remember(threads, selectedFilter, query) {
         when (selectedFilter) {
             "buying" -> threads.filter { it.role != "selling" }
             "selling" -> threads.filter { it.role == "selling" }
             else -> threads
+        }.filter { thread ->
+            query.isBlank() || listOf(thread.other_user?.name, thread.listing?.title, thread.last_message)
+                .any { it?.contains(query.trim(), ignoreCase = true) == true }
         }
     }
 
     Scaffold(
         topBar = {
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 2.dp,
-                shadowElevation = 2.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text(
-                                "Messages",
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                "Verified buyer & seller chats",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-
-                        val unreadCount = threads.sumOf { it.unread }
-                        if (unreadCount > 0) {
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = TerritoryAccent,
-                            ) {
-                                Text(
-                                    "$unreadCount new",
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
+            Column(Modifier.statusBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Messages", Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge)
+                    IconButton(onClick = { searching = !searching; query = "" },
+                        modifier = Modifier.background(BrandInk, CircleShape)) {
+                        Icon(if (searching) Icons.Default.Close else Icons.Default.Search,
+                            if (searching) "Close search" else "Search chats", tint = BrandLime)
                     }
-
-                    Spacer(Modifier.height(10.dp))
-
-                    // Role Filter Chips
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        val filters = listOf(
-                            "all" to "All Chats",
-                            "buying" to "Buying",
-                            "selling" to "Selling"
-                        )
-                        filters.forEach { (key, label) ->
-                            val isSelected = selectedFilter == key
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = { selectedFilter = key },
-                                label = { Text(label, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = TerritoryAccent,
-                                    selectedLabelColor = Color.White
-                                ),
-                                shape = RoundedCornerShape(12.dp),
-                                border = if (isSelected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                            )
+                }
+                if (searching) OutlinedTextField(value = query, onValueChange = { query = it },
+                    placeholder = { Text("Search chats and listings") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
+                Row(Modifier.fillMaxWidth().padding(top = 16.dp).clip(RoundedCornerShape(20.dp))
+                    .background(BrandInk).padding(5.dp)) {
+                    listOf("all" to "All", "buying" to "Buying", "selling" to "Selling").forEach { (key, label) ->
+                        val selected = selectedFilter == key
+                        val count = threads.filter { key == "all" || it.role == key }.sumOf { it.unread }
+                        Surface(onClick = { selectedFilter = key }, modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(16.dp), color = if (selected) BrandLime else BrandInk) {
+                            Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                                Text(if (count > 0) "$label  $count" else label, style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) BrandInk else Color.White)
+                            }
                         }
                     }
                 }
@@ -221,42 +180,24 @@ fun InboxScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     item {
-                        Spacer(Modifier.height(32.dp))
-                        Box(
-                            Modifier
-                                .size(88.dp)
-                                .clip(CircleShape)
-                                .background(TerritoryAccent.copy(alpha = 0.10f)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.Chat,
-                                contentDescription = null,
-                                modifier = Modifier.size(42.dp),
-                                tint = TerritoryAccent
-                            )
+                        Spacer(Modifier.height(36.dp))
+                        Box(Modifier.size(130.dp), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Forum, null, Modifier.size(110.dp), tint = BrandInk)
+                            Icon(Icons.AutoMirrored.Filled.Chat, null, Modifier.size(72.dp)
+                                .align(Alignment.BottomEnd), tint = BrandLime)
                         }
-                        Spacer(Modifier.height(18.dp))
-                        Text(
-                            if (threads.isEmpty()) "No conversations yet" else "No $selectedFilter chats",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            "Chats are directly tied to verified listings. Open any ad and tap 'Contact Seller' to start a deal.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.fillMaxWidth(0.9f),
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                        )
-                        Spacer(Modifier.height(24.dp))
-                        Button(
-                            onClick = onStartCheck,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = TerritoryAccent)
-                        ) {
-                            Text("Browse Marketplace", fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(22.dp))
+                        Text(when {
+                            query.isNotBlank() -> "No matches"
+                            threads.isEmpty() -> "Your inbox is ready"
+                            else -> "No $selectedFilter chats"
+                        }, style = MaterialTheme.typography.headlineSmall)
+                        Text(if (query.isNotBlank()) "Try another name or listing." else "Ask a seller a question or make an offer from a listing.",
+                            Modifier.padding(horizontal = 36.dp, vertical = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        Button(onClick = { if (query.isNotBlank()) query = "" else onStartCheck() },
+                            modifier = Modifier.padding(top = 8.dp).heightIn(min = 52.dp)) {
+                            Text(if (query.isNotBlank()) "Clear search" else "Explore listings  ↗")
                         }
                     }
                 }
@@ -280,172 +221,29 @@ private fun ModernThreadCard(thread: ChatThread, onClick: () -> Unit) {
     val unread = thread.unread > 0
     val isSeller = thread.role == "selling"
 
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (unread) TerritoryAccent.copy(alpha = 0.05f) else MaterialTheme.colorScheme.surface
-        ),
-        border = BorderStroke(
-            1.dp,
-            if (unread) TerritoryAccent.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-        ),
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // User Avatar with Initial
-            val name = thread.other_user?.name ?: "User"
-            val initial = name.firstOrNull()?.uppercaseChar()?.toString() ?: "U"
-
-            Box(
-                modifier = Modifier.size(48.dp),
-                contentAlignment = Alignment.BottomEnd
-            ) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .clip(CircleShape)
-                        .background(if (unread) TerritoryAccent else TerritoryAccent.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = initial,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = if (unread) Color.White else TerritoryAccent
-                    )
-                }
-                Surface(
-                    shape = CircleShape,
-                    color = Color.White,
-                    modifier = Modifier.size(16.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Verified,
-                        contentDescription = "Verified",
-                        tint = ActivateGreen,
-                        modifier = Modifier.fillMaxSize().padding(1.dp)
-                    )
-                }
+    val name = thread.other_user?.name?.takeIf { it.isNotBlank() } ?: if (isSeller) "Buyer" else "Seller"
+    Surface(onClick = onClick, shape = RoundedCornerShape(22.dp),
+        color = if (unread) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface) {
+        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(52.dp).clip(CircleShape).background(if (unread) BrandInk else BrandLime),
+                contentAlignment = Alignment.Center) {
+                Text(name.take(1).uppercase(), color = if (unread) BrandLime else BrandInk, style = MaterialTheme.typography.titleLarge)
             }
-
-            Spacer(Modifier.width(12.dp))
-
-            // Conversation Details
-            Column(Modifier.weight(1f)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f, fill = false)
-                    ) {
-                        Text(
-                            name,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = if (unread) FontWeight.Bold else FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Icon(
-                            Icons.Default.Verified,
-                            contentDescription = "Verified",
-                            tint = ActivateGreen,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-
-                    Text(
-                        timeAgo(thread.updated_at.takeIf { it != 0.0 } ?: thread.last_message_at),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (unread) TerritoryAccent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                        fontWeight = if (unread) FontWeight.Bold else FontWeight.Normal
-                    )
-                }
-
-                Spacer(Modifier.height(3.dp))
-
-                // Listing Title pill
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                Icons.Default.CheckCircle,
-                                contentDescription = null,
-                                tint = ActivateGreen,
-                                modifier = Modifier.size(11.dp)
-                            )
-                            Spacer(Modifier.width(3.dp))
-                            Text(
-                                text = thread.listing?.title ?: "Listing #${thread.listing_id.take(6)}",
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.width(6.dp))
-
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = if (isSeller) TerritoryAccent.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-                    ) {
-                        Text(
-                            if (isSeller) "Selling" else "Buying",
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                            fontWeight = FontWeight.Bold,
-                            color = if (isSeller) TerritoryAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    Text(name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                    Text(timeAgo(thread.updated_at.takeIf { it != 0.0 } ?: thread.last_message_at),
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-
-                Spacer(Modifier.height(4.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        thread.last_message.ifBlank { "Tap to view conversation" },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (unread) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-
-                    if (thread.unread > 0) {
-                        Badge(
-                            containerColor = TerritoryAccent,
-                            contentColor = Color.White
-                        ) {
-                            Text(
-                                "${thread.unread}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 4.dp)
-                            )
-                        }
-                    }
+                Text(listOfNotNull(if (isSeller) "Selling" else "Buying", thread.listing?.title).joinToString(" · "),
+                    style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(thread.last_message, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium, fontWeight = if (unread) FontWeight.Bold else FontWeight.Normal,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (unread) Badge(containerColor = BrandInk, contentColor = BrandLime) { Text(thread.unread.toString()) }
                 }
             }
         }

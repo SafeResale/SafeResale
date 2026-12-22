@@ -83,7 +83,7 @@ fun MyAdsScreen(
                 windowInsets = WindowInsets.statusBars,
                 title = {
                     Column {
-                        Text("My Ads", fontWeight = FontWeight.Bold)
+                        Text("My listings", style = MaterialTheme.typography.headlineSmall)
                         if (!busy) {
                             Text(
                                 if (myListings.size == 1) "1 listing" else "${myListings.size} listings",
@@ -129,12 +129,13 @@ fun MyAdsScreen(
                 item {
                     Button(
                         onClick = onNewCheck,
-                        modifier = Modifier.fillMaxWidth().height(50.dp),
-                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().height(54.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = com.saferesale.app.ui.theme.BrandLime, contentColor = com.saferesale.app.ui.theme.BrandInk),
+                        shape = RoundedCornerShape(18.dp),
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text("Post another ad", fontWeight = FontWeight.Bold)
+                        Text("List another item", fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -282,7 +283,7 @@ private fun MyListingCard(
                 Box(
                     Modifier
                         .size(90.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -370,8 +371,8 @@ private fun MyListingCard(
             ) {
                 Text(
                     when {
-                        isDraft -> "Draft · Tap to resume listing"
-                        isSold -> "Item marked as Sold (hidden from buyers)"
+                        isDraft -> "Draft"
+                        isSold -> "Sold"
                         isActive -> "Live"
                         listing.status in listOf("review", "submitted", "verifying", "inspection_pending") -> "In review"
                         else -> "Hidden from buyers"
@@ -391,8 +392,8 @@ private fun MyListingCard(
                         OutlinedButton(
                             onClick = onRemove,
                             enabled = !isProcessing,
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
                         ) {
@@ -410,8 +411,8 @@ private fun MyListingCard(
                             Button(
                                 onClick = onContinue,
                                 enabled = !isProcessing,
-                                shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                shape = RoundedCornerShape(16.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                             ) {
                                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(Modifier.width(4.dp))
@@ -419,26 +420,26 @@ private fun MyListingCard(
                             }
                         }
                     }
-                    // For active items: show "Mark as Sold" and "Re-verify"
+                    // For active items: show "Mark sold" and "Verify"
                     else if (isActive) {
                         if (onContinue != null) {
                             OutlinedButton(
                                 onClick = onContinue,
                                 enabled = !isProcessing,
-                                shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                shape = RoundedCornerShape(16.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                             ) {
                                 Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Re-verify", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                                Text("Verify", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
                             }
                         }
 
                         OutlinedButton(
                             onClick = onMarkSold,
                             enabled = !isProcessing,
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = TerritoryAccent),
                             border = BorderStroke(1.dp, TerritoryAccent),
                         ) {
@@ -449,7 +450,7 @@ private fun MyListingCard(
                             } else {
                                 Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Mark as Sold", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                                Text("Mark sold", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
                             }
                         }
                     }
@@ -458,8 +459,8 @@ private fun MyListingCard(
                         OutlinedButton(
                             onClick = onRemove,
                             enabled = !isProcessing,
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
                         ) {
@@ -472,8 +473,8 @@ private fun MyListingCard(
                             Button(
                                 onClick = onContinue,
                                 enabled = !isProcessing,
-                                shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                shape = RoundedCornerShape(16.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                             ) {
                                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(Modifier.width(4.dp))

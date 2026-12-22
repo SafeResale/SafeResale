@@ -46,6 +46,11 @@ import com.saferesale.app.data.marketplace.MarketplaceRepository
 import com.saferesale.app.domain.model.ChatMessage
 import com.saferesale.app.ui.theme.ActivateGreen
 import com.saferesale.app.ui.theme.TerritoryAccent
+import com.saferesale.app.ui.theme.BrandInk
+import com.saferesale.app.ui.theme.BrandLime
+import com.saferesale.app.ui.components.InkPanel
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -282,123 +287,37 @@ fun ChatThreadScreen(
     val displayName = otherName?.takeIf { it.isNotBlank() && !it.startsWith("Listing #") } ?: defaultRoleName
     val initial = displayName.firstOrNull()?.uppercaseChar()?.toString() ?: "U"
 
+    var safetyOpen by remember { mutableStateOf(false) }
+    if (safetyOpen) AlertDialog(
+        onDismissRequest = { safetyOpen = false },
+        icon = { Icon(Icons.Default.Security, null) },
+        title = { Text("Chat safely") },
+        text = { Text("Keep personal details private. Never share passwords, bank details or codes in chat. Give the handover code only in person after inspecting the item.") },
+        confirmButton = { TextButton(onClick = { safetyOpen = false }) { Text("Got it") } }
+    )
     Scaffold(
         topBar = {
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 3.dp,
-                shadowElevation = 4.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                            .padding(horizontal = 8.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 6.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                        Box(Modifier.size(46.dp).clip(CircleShape).background(BrandLime), contentAlignment = Alignment.Center) {
+                            Text(initial, style = MaterialTheme.typography.titleLarge, color = BrandInk)
                         }
-
-                        Box(
-                            Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(TerritoryAccent.copy(alpha = 0.14f)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = initial,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = TerritoryAccent
-                            )
+                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                            Text(displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            Text(listingTitle ?: "Listing", style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-
-                        Spacer(Modifier.width(10.dp))
-
-                        Column(Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    displayName,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Icon(
-                                    Icons.Default.Verified,
-                                    contentDescription = "Verified",
-                                    tint = ActivateGreen,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                            Text(
-                                listingTitle ?: "Product",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                            )
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = ActivateGreen.copy(alpha = 0.12f),
-                            border = BorderStroke(1.dp, ActivateGreen.copy(alpha = 0.25f)),
-                            modifier = Modifier.padding(end = 8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Default.Shield, contentDescription = null, tint = ActivateGreen, modifier = Modifier.size(12.dp))
-                                Spacer(Modifier.width(3.dp))
-                                Text("Safe Chat", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), fontWeight = FontWeight.Bold, color = ActivateGreen)
-                            }
-                        }
+                        IconButton(onClick = { safetyOpen = true }) { Icon(Icons.Default.Security, "Chat safety tips") }
                     }
-
-                    // Safety Advisory Notice Banner
-                    Surface(
-                        color = Color(0xFFF8FAFC),
-                        border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                Icons.Default.Security,
-                                contentDescription = null,
-                                tint = TerritoryAccent,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                "Safety Rule: Never share your OTP, phone number, or personal details in chat. Handover OTP must only be shared in person after physically inspecting the item.",
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
-                                color = Color(0xFF334155),
-                                lineHeight = 14.sp
-                            )
-                        }
-                    }
-
 
                     // SafePay Direct Action in Chat
                     val payableAmount = acceptedOfferPrice ?: listingPrice
                     if ((escrowStatus == null || escrowStatus == "pending" || escrowStatus == "cancelled") && !isSellerOfListing && payableAmount > 0) {
-                        Surface(
-                            color = Color(0xFFF0FDF4),
-                            border = BorderStroke(1.dp, Color(0xFF86EFAC)),
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
+                        InkPanel(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp)) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -406,20 +325,20 @@ fun ChatThreadScreen(
                             ) {
                                 Column(Modifier.weight(1f)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Default.Shield, contentDescription = null, tint = ActivateGreen, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Default.Shield, contentDescription = null, tint = BrandLime, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(6.dp))
                                         Text(
                                             if (acceptedOfferPrice != null) "Agreed Offer: ₹${payableAmount.toInt()}" else "SafePay Protection",
                                             fontWeight = FontWeight.Bold,
-                                            color = ActivateGreen,
-                                            style = MaterialTheme.typography.labelMedium
+                                            color = BrandLime,
+                                            style = MaterialTheme.typography.labelLarge
                                         )
                                     }
                                     Spacer(Modifier.height(2.dp))
                                     Text(
-                                        if (acceptedOfferPrice != null) "Seller accepted your offer. 100% funds held safe until physical handover." else "100% funds held safe until physical handover.",
-                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                                        color = Color(0xFF166534)
+                                        if (acceptedOfferPrice != null) "Seller accepted your offer. Payment is held until handover." else "Payment is held until handover.",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                                        color = Color.White
                                     )
                                 }
                                 Spacer(Modifier.width(8.dp))
@@ -427,8 +346,8 @@ fun ChatThreadScreen(
                                     onClick = { payWithSafePay(payableAmount) },
                                     enabled = !escrowLoading && payableAmount > 0,
                                     shape = RoundedCornerShape(20.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = ActivateGreen),
-                                    modifier = Modifier.height(38.dp)
+                                    colors = ButtonDefaults.buttonColors(containerColor = BrandLime, contentColor = BrandInk),
+                                    modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
                                     if (escrowLoading) {
                                         CircularProgressIndicator(color = Color.White, modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
@@ -436,7 +355,7 @@ fun ChatThreadScreen(
                                         Icon(Icons.Default.Shield, contentDescription = null, modifier = Modifier.size(14.dp))
                                         Spacer(Modifier.width(4.dp))
                                         Text(
-                                            "Pay ₹${payableAmount.toInt()}",
+                                            "Pay ${formatPrice(payableAmount)}",
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 12.sp
                                         )
@@ -446,8 +365,8 @@ fun ChatThreadScreen(
                         }
                     } else if ((escrowStatus == null || escrowStatus == "pending") && isSellerOfListing && acceptedOfferPrice != null) {
                         Surface(
-                            color = Color(0xFFF0FDF4),
-                            border = BorderStroke(1.dp, Color(0xFF86EFAC)),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                             shape = RoundedCornerShape(12.dp)
                         ) {
@@ -467,7 +386,7 @@ fun ChatThreadScreen(
                                     Text(
                                         "You accepted the offer. Waiting for buyer to proceed with SafePay payment.",
                                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                                        color = Color(0xFF166534)
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
                                     )
                                 }
                             }
@@ -476,8 +395,8 @@ fun ChatThreadScreen(
 
                     if (escrowStatus == "held") {
                         Surface(
-                            color = Color(0xFFF0FDF4),
-                            border = BorderStroke(1.dp, Color(0xFF86EFAC)),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                             shape = RoundedCornerShape(12.dp)
                         ) {
@@ -494,7 +413,7 @@ fun ChatThreadScreen(
                                         Text(
                                             "Once you meet the seller and verify the exact item, tap below to generate your 6-digit Handover OTP.",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = Color(0xFF166534)
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
                                         )
                                         Spacer(Modifier.height(6.dp))
                                         Button(
@@ -515,7 +434,7 @@ fun ChatThreadScreen(
                                                     }
                                                 }
                                             },
-                                            colors = ButtonDefaults.buttonColors(containerColor = ActivateGreen),
+                                            colors = ButtonDefaults.buttonColors(containerColor = TerritoryAccent),
                                             shape = RoundedCornerShape(16.dp),
                                             enabled = !otpLoading,
                                             modifier = Modifier.fillMaxWidth().height(38.dp)
@@ -583,7 +502,7 @@ fun ChatThreadScreen(
                                         Text(
                                             "Product not as described or defect found?",
                                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                                            color = Color(0xFF166534)
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
                                         )
                                         TextButton(
                                             onClick = { showDisputeDialog = true },
@@ -601,7 +520,7 @@ fun ChatThreadScreen(
                                     Text(
                                         "Deliver item to buyer upon physical inspection. Ask the buyer for their 6-digit Delivery OTP to confirm handover:",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = Color(0xFF166534)
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
                                     )
                                     Spacer(Modifier.height(6.dp))
                                     Row(
@@ -637,7 +556,7 @@ fun ChatThreadScreen(
                                                 }
                                             },
                                             enabled = sellerOtpInput.length == 6 && !otpLoading,
-                                            colors = ButtonDefaults.buttonColors(containerColor = ActivateGreen),
+                                            colors = ButtonDefaults.buttonColors(containerColor = TerritoryAccent),
                                             shape = RoundedCornerShape(8.dp),
                                             modifier = Modifier.height(46.dp)
                                         ) {
@@ -694,8 +613,8 @@ fun ChatThreadScreen(
                             "SafePay Complete! Your payment of ₹$heldAmount has been processed and transaction completed."
                         }
                         Surface(
-                            color = Color(0xFFF0FDF4),
-                            border = BorderStroke(1.dp, Color(0xFF86EFAC)),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                             shape = RoundedCornerShape(10.dp)
                         ) {
@@ -716,8 +635,8 @@ fun ChatThreadScreen(
         },
         bottomBar = {
             Surface(
-                tonalElevation = 4.dp,
-                shadowElevation = 8.dp,
+                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                shadowElevation = 3.dp,
                 color = MaterialTheme.colorScheme.surface,
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -735,7 +654,7 @@ fun ChatThreadScreen(
                         Icon(Icons.Default.Shield, contentDescription = null, tint = TerritoryAccent, modifier = Modifier.size(12.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            "Safe Chat: Never share passwords, bank details, or OTPs here.",
+                            "Never share codes or bank details in chat.",
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
                         )
@@ -777,8 +696,12 @@ fun ChatThreadScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(
-                            onClick = { showOffer = !showOffer },
-                            modifier = Modifier.size(42.dp)
+                            onClick = {
+                                if (showOffer) offerText = ""
+                                showOffer = !showOffer
+                            },
+                            enabled = !blocked && !sending,
+                            modifier = Modifier.size(48.dp).background(if (showOffer) BrandLime else MaterialTheme.colorScheme.surfaceVariant, CircleShape)
                         ) {
                             Icon(
                                 Icons.Default.LocalOffer,
@@ -792,7 +715,10 @@ fun ChatThreadScreen(
                         OutlinedTextField(
                             value = input,
                             onValueChange = { input = it },
-                            placeholder = { Text(if (blocked) "User blocked" else "Type a message...") },
+                            placeholder = { Text(if (blocked) "User blocked" else "Message…") },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                unfocusedBorderColor = Color.Transparent),
                             enabled = !blocked && !sending,
                             modifier = Modifier.weight(1f),
                             minLines = 1,
@@ -807,7 +733,7 @@ fun ChatThreadScreen(
                             onClick = {
                                 val text = input.trim()
                                 if (text.isEmpty() && offerText.isEmpty()) return@Surface
-                                val offer = offerText.toDoubleOrNull()
+                                val offer = if (showOffer) offerText.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 } else null
                                 if (showOffer && offerText.isNotBlank() && offer == null) {
                                     error = "Enter a valid offer price"
                                     return@Surface
@@ -835,7 +761,7 @@ fun ChatThreadScreen(
                             enabled = !blocked && !sending && (input.isNotBlank() || offerText.isNotBlank()),
                             shape = CircleShape,
                             color = if (input.isNotBlank() || offerText.isNotBlank()) TerritoryAccent else MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.size(44.dp)
+                            modifier = Modifier.size(50.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 if (sending) {
@@ -848,7 +774,7 @@ fun ChatThreadScreen(
                                     Icon(
                                         Icons.AutoMirrored.Filled.Send,
                                         contentDescription = "Send",
-                                        tint = if (input.isNotBlank() || offerText.isNotBlank()) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        tint = if (input.isNotBlank() || offerText.isNotBlank()) BrandLime else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
@@ -879,40 +805,26 @@ fun ChatThreadScreen(
                     CircularProgressIndicator(color = TerritoryAccent)
                 }
 
-                messages.isEmpty() -> Box(
-                    Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
-                    contentAlignment = Alignment.Center
+                messages.isEmpty() -> Column(
+                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(
-                            modifier = Modifier
-                                .size(72.dp)
-                                .clip(CircleShape)
-                                .background(TerritoryAccent.copy(alpha = 0.12f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.Send,
-                                contentDescription = null,
-                                modifier = Modifier.size(36.dp),
-                                tint = TerritoryAccent
-                            )
+                    Box(Modifier.size(70.dp).clip(CircleShape).background(BrandInk), contentAlignment = Alignment.Center) {
+                        Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(30.dp), tint = BrandLime)
+                    }
+                    Text(if (blocked) "Chat unavailable" else "Start a conversation", Modifier.padding(top = 16.dp),
+                        style = MaterialTheme.typography.headlineSmall)
+                    if (!blocked && input.isBlank() && !showOffer) {
+                        Text("Tap to draft a message", Modifier.padding(top = 6.dp, bottom = 12.dp),
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val prompts = if (isSellerOfListing) listOf("Yes, it’s still available.", "When would you like to meet?")
+                            else listOf("Is this still available?", "Can I inspect it before buying?", "Is the price negotiable?")
+                        prompts.forEach { prompt ->
+                            Surface(onClick = { input = prompt }, shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.surface, modifier = Modifier.padding(vertical = 4.dp)) {
+                                Text(prompt, Modifier.padding(horizontal = 16.dp, vertical = 14.dp), style = MaterialTheme.typography.labelLarge)
+                            }
                         }
-                        Spacer(Modifier.height(14.dp))
-                        Text(
-                            "Start the Conversation",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "Ask questions about condition, inspection score, or submit a price offer.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                        )
                     }
                 }
 
@@ -1077,14 +989,14 @@ private fun ModernMessageBubble(
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = when (status) {
-                    "accepted" -> Color(0xFFF0FDF4)
+                    "accepted" -> MaterialTheme.colorScheme.secondaryContainer
                     "rejected" -> Color(0xFFFEF2F2)
                     else -> if (isMine) TerritoryAccent.copy(alpha = 0.12f) else ActivateGreen.copy(alpha = 0.12f)
                 },
                 border = BorderStroke(
                     1.dp,
                     when (status) {
-                        "accepted" -> Color(0xFF86EFAC)
+                        "accepted" -> MaterialTheme.colorScheme.outlineVariant
                         "rejected" -> Color(0xFFFCA5A5)
                         else -> if (isMine) TerritoryAccent.copy(alpha = 0.5f) else ActivateGreen.copy(alpha = 0.5f)
                     }
@@ -1144,7 +1056,7 @@ private fun ModernMessageBubble(
                                             if (isPaid) "Offer Accepted · Buyer payment secured in SafePay" else "Offer Accepted — Waiting for buyer payment",
                                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                                             fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF166534)
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
                                         )
                                     }
                                 }
@@ -1185,7 +1097,7 @@ private fun ModernMessageBubble(
                                 ) {
                                     Button(
                                         onClick = { onAcceptOffer?.invoke(msg.id) },
-                                        colors = ButtonDefaults.buttonColors(containerColor = ActivateGreen),
+                                        colors = ButtonDefaults.buttonColors(containerColor = TerritoryAccent),
                                         shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier.weight(1f).height(34.dp),
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
@@ -1242,7 +1154,7 @@ private fun ModernMessageBubble(
                                                     "₹$offerPriceInt secured in SafePay Escrow",
                                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                                                     fontWeight = FontWeight.SemiBold,
-                                                    color = Color(0xFF166534)
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer
                                                 )
                                             }
                                         }
@@ -1250,7 +1162,7 @@ private fun ModernMessageBubble(
                                         Spacer(Modifier.height(6.dp))
                                         Button(
                                             onClick = { onPayOffer(msg.offer_price) },
-                                            colors = ButtonDefaults.buttonColors(containerColor = ActivateGreen),
+                                            colors = ButtonDefaults.buttonColors(containerColor = TerritoryAccent),
                                             shape = RoundedCornerShape(14.dp),
                                             modifier = Modifier.fillMaxWidth().height(34.dp),
                                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
@@ -1297,24 +1209,24 @@ private fun ModernMessageBubble(
         // Regular Chat Bubble
         Surface(
             shape = if (isMine) {
-                RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 4.dp)
+                RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 16.dp, bottomEnd = 4.dp)
             } else {
-                RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 4.dp, bottomEnd = 16.dp)
+                RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 4.dp, bottomEnd = 16.dp)
             },
-            color = if (isMine) TerritoryAccent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+            color = if (isMine) com.saferesale.app.ui.theme.BrandLime else MaterialTheme.colorScheme.surfaceVariant,
             modifier = Modifier.widthIn(max = 280.dp)
         ) {
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
                 Text(
                     text = msg.message,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = if (isMine) Color.White else MaterialTheme.colorScheme.onSurface,
+                    color = if (isMine) TerritoryAccent else MaterialTheme.colorScheme.onSurface,
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = timeAgo(msg.created_at),
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                    color = if (isMine) Color.White.copy(alpha = 0.75f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    color = if (isMine) TerritoryAccent.copy(alpha = 0.75f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                     modifier = Modifier.align(Alignment.End)
                 )
             }
@@ -1345,7 +1257,7 @@ private fun SystemEventCard(
     ) {
         Surface(
             shape = RoundedCornerShape(14.dp),
-            color = if (info.isSuccess) Color(0xFFF0FDF4) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+            color = if (info.isSuccess) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
             border = BorderStroke(1.dp, if (info.isSuccess) Color(0xFFBBF7D0) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
             modifier = Modifier.widthIn(max = 340.dp)
         ) {
@@ -1368,7 +1280,7 @@ private fun SystemEventCard(
                         info.title,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
-                        color = if (info.isSuccess) Color(0xFF166534) else MaterialTheme.colorScheme.onSurface
+                        color = if (info.isSuccess) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
                     )
                 }
 

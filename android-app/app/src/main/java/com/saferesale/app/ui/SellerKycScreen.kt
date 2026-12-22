@@ -14,7 +14,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Lock
@@ -39,6 +39,9 @@ import com.saferesale.app.data.ApiClient
 import com.saferesale.app.data.KycReq
 import com.saferesale.app.data.TokenStore
 import com.saferesale.app.ui.theme.TerritoryAccent
+import com.saferesale.app.ui.theme.BrandInk
+import com.saferesale.app.ui.theme.BrandLime
+import com.saferesale.app.ui.components.InkPanel
 import java.security.MessageDigest
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -71,6 +74,7 @@ fun SellerKycScreen(
     token: String?,
     onDone: () -> Unit,
     onBack: () -> Unit,
+    fromProfile: Boolean = false,
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -87,8 +91,16 @@ fun SellerKycScreen(
     var step by remember { mutableIntStateOf(1) } // 1: Intro, 2: Form + OTP, 3: Success Fetched Details
     var verifyingOtp by remember { mutableStateOf(false) }
     var otpError by remember { mutableStateOf<String?>(null) }
-    var otpSuccess by remember { mutableStateOf(false) }
 
+    fun back() {
+        if (verifyingOtp) return
+        if (step == 2) {
+            otp = ""
+            otpError = null
+            step = 1
+        } else onBack()
+    }
+    androidx.activity.compose.BackHandler { back() }
     Scaffold(
         snackbarHost = { SnackbarHost(snack) },
         topBar = {
@@ -96,19 +108,19 @@ fun SellerKycScreen(
                 title = {
                     Column {
                         Text(
-                            "Seller Identity Check",
+                            "Seller verification",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         )
                         Text(
-                            if (step == 1) "DigiLocker Verification" else if (step == 2) "Step 1 of 2: Details & OTP" else "Step 2 of 2: Verified",
+                            when (step) { 1 -> "Overview"; 2 -> "Demo details"; else -> "Summary" },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
                         )
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.Default.ChevronRight, contentDescription = "Back", modifier = Modifier.size(24.dp))
+                    IconButton(onClick = { back() }) {
+                        Icon(Icons.Default.ChevronLeft, contentDescription = "Back", modifier = Modifier.size(24.dp))
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -121,7 +133,7 @@ fun SellerKycScreen(
             Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
-                .padding(padding),
+                .padding(padding).imePadding(),
         ) {
             when (step) {
                 1 -> KycIntroStep(
@@ -134,9 +146,9 @@ fun SellerKycScreen(
                     fullName = fullName,
                     onNameChange = { fullName = it },
                     idType = idType,
-                    onIdTypeChange = { idType = it },
+                    onIdTypeChange = { idType = it; idNumber = ""; otp = ""; otpError = null },
                     idTypeMenuOpen = idTypeMenuOpen,
-                    onIdTypeMenuToggle = { idTypeMenuOpen = it },
+                    onIdTypeMenuToggle = { if (!verifyingOtp) idTypeMenuOpen = it },
                     idNumber = idNumber,
                     onIdNumberChange = { idNumber = it.filter { c -> c.isLetterOrDigit() }.uppercase() },
                     otp = otp,
@@ -146,25 +158,22 @@ fun SellerKycScreen(
                     },
                     verifyingOtp = verifyingOtp,
                     otpError = otpError,
-                    otpSuccess = otpSuccess,
                     onVerifyOtp = {
+                        val verifiedName = fullName.trim()
+                        val idHash = sha256Hex(idNumber)
+                        val document = idType.name.lowercase()
                         verifyingOtp = true
                         otpError = null
                         scope.launch {
-                            delay(1200) // Realistic verification latency
                             if (otp == "123456") {
-                                otpSuccess = true
-                                delay(600)
                                 // Submit to backend
                                 try {
-                                    val idHash = sha256Hex(idNumber)
-                                    val verifiedName = fullName.trim()
                                     checkNotNull(token) { "Please sign in again" }
                                     run {
                                         ApiClient.service.submitKyc(
                                             KycReq(
                                                 full_name = verifiedName,
-                                                id_type = idType.name.lowercase(),
+                                                id_type = document,
                                                 id_number_hash = idHash,
                                                 address = null,
                                             ),
@@ -194,6 +203,7 @@ fun SellerKycScreen(
                     idType = idType,
                     idNumber = idNumber,
                     onContinue = onDone,
+                    fromProfile = fromProfile,
                 )
             }
         }
@@ -215,114 +225,47 @@ private fun KycIntroStep(onContinue: () -> Unit, onSkip: () -> Unit) {
     ) {
         Spacer(Modifier.height(16.dp))
 
-        Box(
-            Modifier
-                .size(96.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(TerritoryAccent.copy(alpha = 0.12f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Default.FolderOpen, contentDescription = null, tint = TerritoryAccent, modifier = Modifier.size(52.dp))
-        }
-
-        Spacer(Modifier.height(20.dp))
-        Text(
-            "One quick step to protect\nour buyers",
-            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "To protect our buyers from getting scammed, we verify everyone who sells on SafeResale. " +
-                "Don't worry — we never store your raw ID data. Only a secure hash is kept internally for fraud detection.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(28.dp))
-
-        WhyCard(
-            icon = Icons.Default.Shield,
-            title = "Buyer protection",
-            body = "Verifying sellers stops scammers from deceiving buyers on our platform.",
-        )
-        Spacer(Modifier.height(10.dp))
-        WhyCard(
-            icon = Icons.Default.Badge,
-            title = "Verified Seller badge",
-            body = "Complete verification to display the 'SafeResale Verified' badge on your listings and profile.",
-        )
-        Spacer(Modifier.height(10.dp))
-        WhyCard(
-            icon = Icons.Default.Lock,
-            title = "Your data is safe",
-            body = "We never store your raw ID number — only a hashed reference is used for fraud detection. It is never shared.",
-        )
-
-        Spacer(Modifier.height(16.dp))
-
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = MaterialTheme.colorScheme.secondaryContainer,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.Top) {
-                Icon(Icons.Default.Badge, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    "Demo mode — DigiLocker simulation. Test OTP: Enter 123456 to succeed or 654321 to test details mismatch.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
+        InkPanel {
+            Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.size(58.dp).background(BrandLime, CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Shield, null, Modifier.size(32.dp), tint = BrandInk)
+                }
+                Text("Build buyer trust", style = MaterialTheme.typography.headlineMedium, color = Color.White)
+                Text("Try the seller identity check or skip it and come back from Profile.",
+                    style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(.85f))
             }
         }
-
+        Spacer(Modifier.height(20.dp))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.surface)
+            .padding(18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            listOf(Icons.Default.Badge to "Choose a document type",
+                Icons.Default.Lock to "Enter sample details and a test code",
+                Icons.Default.CheckCircle to "Review the name saved to your profile").forEach { (icon, label) ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(icon, null, Modifier.size(24.dp))
+                    Spacer(Modifier.width(14.dp))
+                    Text(label, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+        Spacer(Modifier.height(18.dp))
+        Text("DigiLocker demo", style = MaterialTheme.typography.titleMedium)
+        Text("Use sample data only. This simulation does not verify a government ID.",
+            style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(28.dp))
         Button(
             onClick = onContinue,
             modifier = Modifier.fillMaxWidth().height(52.dp),
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(18.dp),
         ) {
-            Text("Verify my identity")
+            Text("Start demo check")
         }
         TextButton(onClick = onSkip, modifier = Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
             Text("Skip for now", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
-
-@Composable
-private fun WhyCard(icon: ImageVector, title: String, body: String) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = Color.White,
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(1.dp, Color(0x1A000000), RoundedCornerShape(12.dp)),
-    ) {
-        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {
-            Box(
-                Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(TerritoryAccent.copy(alpha = 0.10f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(icon, contentDescription = null, tint = TerritoryAccent, modifier = Modifier.size(20.dp))
-            }
-            Spacer(Modifier.width(12.dp))
-            Column {
-                Text(title, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold))
-                Spacer(Modifier.height(2.dp))
-                Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
-            }
-        }
-    }
-}
-
-// ────────────────────────────────────────────────────────────────────────────
-// Step 2: Form + DigiLocker OTP Verification
-// ────────────────────────────────────────────────────────────────────────────
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -339,7 +282,6 @@ private fun KycFormAndOtpStep(
     onOtpChange: (String) -> Unit,
     verifyingOtp: Boolean,
     otpError: String?,
-    otpSuccess: Boolean,
     onVerifyOtp: () -> Unit,
 ) {
     Column(
@@ -350,9 +292,17 @@ private fun KycFormAndOtpStep(
     ) {
         Spacer(Modifier.height(20.dp))
 
-        SectionLabel("1. Full Legal Name")
+        InkPanel {
+            Column(Modifier.padding(18.dp)) {
+                Text("DEMO ONLY", color = BrandLime, style = MaterialTheme.typography.labelMedium)
+                Text("Use sample details", color = Color.White, style = MaterialTheme.typography.titleLarge)
+                Text("Your profile name will be updated. Don’t enter a real ID.", color = Color.White, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        Spacer(Modifier.height(20.dp))
         Spacer(Modifier.height(6.dp))
         OutlinedTextField(
+            enabled = !verifyingOtp,
             value = fullName,
             onValueChange = onNameChange,
             label = { Text("Full Name") },
@@ -361,12 +311,12 @@ private fun KycFormAndOtpStep(
             singleLine = true,
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(18.dp),
         )
 
         Spacer(Modifier.height(20.dp))
 
-        SectionLabel("2. Government Document")
+        SectionLabel("Document")
         Spacer(Modifier.height(6.dp))
         ExposedDropdownMenuBox(
             expanded = idTypeMenuOpen,
@@ -380,7 +330,7 @@ private fun KycFormAndOtpStep(
                 leadingIcon = { Icon(Icons.Default.Badge, null, tint = TerritoryAccent) },
                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = idTypeMenuOpen) },
                 modifier = Modifier.menuAnchor().fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(18.dp),
             )
             ExposedDropdownMenu(
                 expanded = idTypeMenuOpen,
@@ -398,6 +348,7 @@ private fun KycFormAndOtpStep(
         Spacer(Modifier.height(12.dp))
 
         OutlinedTextField(
+            enabled = !verifyingOtp,
             value = idNumber,
             onValueChange = onIdNumberChange,
             label = { Text("${idType.label} Number") },
@@ -405,27 +356,28 @@ private fun KycFormAndOtpStep(
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, capitalization = KeyboardCapitalization.Characters),
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(18.dp),
         )
 
         Spacer(Modifier.height(20.dp))
 
         // OTP section
-        SectionLabel("3. DigiLocker Authentication (OTP)")
+        SectionLabel("Demo code")
         Spacer(Modifier.height(6.dp))
         Text(
-            "Enter OTP sent to mobile linked with your government ID.",
+            "No SMS is sent in demo mode.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
-            "Demo hint: Use 123456 to succeed, or 654321 for details mismatch.",
+            "Use 123456 to continue or 654321 to test a mismatch.",
             style = MaterialTheme.typography.labelSmall,
             color = TerritoryAccent,
             modifier = Modifier.padding(top = 2.dp, bottom = 8.dp),
         )
 
         OutlinedTextField(
+            enabled = !verifyingOtp,
             value = otp,
             onValueChange = onOtpChange,
             label = { Text("6-Digit OTP") },
@@ -433,12 +385,7 @@ private fun KycFormAndOtpStep(
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp),
-            trailingIcon = {
-                if (otpSuccess) {
-                    Icon(Icons.Default.CheckCircle, contentDescription = "Verified", tint = Color(0xFF00C853))
-                }
-            },
+            shape = RoundedCornerShape(18.dp),
         )
 
         // Error message if details mismatch or invalid
@@ -462,41 +409,20 @@ private fun KycFormAndOtpStep(
             }
         }
 
-        // Success badge with tick
-        if (otpSuccess) {
-            Spacer(Modifier.height(8.dp))
-            Surface(
-                color = Color(0xFF00C853).copy(alpha = 0.12f),
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.CheckCircle, null, tint = Color(0xFF00C853), modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        "Authentication successful",
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                        color = Color(0xFF00A844),
-                    )
-                }
-            }
-        }
-
-        Spacer(Modifier.height(28.dp))
-
+        Spacer(Modifier.height(16.dp))
         val isFormFilled = fullName.trim().length >= 2 && idNumber.length >= 6 && otp.length == 6
         Button(
             onClick = onVerifyOtp,
             enabled = isFormFilled && !verifyingOtp,
             modifier = Modifier.fillMaxWidth().height(52.dp),
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(18.dp),
         ) {
             if (verifyingOtp) {
                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
                 Spacer(Modifier.width(8.dp))
-                Text("Authenticating via DigiLocker…")
+                Text("Saving details…")
             } else {
-                Text("Verify & Authenticate")
+                Text("Submit demo details")
             }
         }
 
@@ -514,6 +440,7 @@ private fun KycSuccessProfileStep(
     idType: KycIdType,
     idNumber: String,
     onContinue: () -> Unit,
+    fromProfile: Boolean,
 ) {
     val maskedId = if (idNumber.length > 4) {
         "X".repeat(idNumber.length - 4) + idNumber.takeLast(4)
@@ -529,99 +456,28 @@ private fun KycSuccessProfileStep(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Spacer(Modifier.height(20.dp))
-
-        // Large Tick + Avatar container
-        Box(contentAlignment = Alignment.BottomEnd) {
-            // Profile Pic container (Demo avatar generated from initials)
-            Box(
-                Modifier
-                    .size(100.dp)
-                    .clip(CircleShape)
-                    .background(TerritoryAccent.copy(alpha = 0.15f))
-                    .border(2.dp, TerritoryAccent, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Default.Person,
-                    contentDescription = "Profile Avatar",
-                    tint = TerritoryAccent,
-                    modifier = Modifier.size(60.dp),
-                )
-            }
-            // Verified Tick Chip
-            Box(
-                Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF00C853)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Default.CheckCircle, contentDescription = "Verified", tint = Color.White, modifier = Modifier.size(22.dp))
+        InkPanel {
+            Column(Modifier.fillMaxWidth().padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(Icons.Default.CheckCircle, null, Modifier.size(64.dp), tint = BrandLime)
+                Text("Details saved", style = MaterialTheme.typography.headlineMedium, color = Color.White)
+                Text("Your demo check is complete.", color = Color.White)
             }
         }
-
         Spacer(Modifier.height(16.dp))
-
-        Text(
-            "Authentication Successful!",
-            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-            textAlign = TextAlign.Center,
-        )
-
-        Spacer(Modifier.height(4.dp))
-
-        // The Full Name as the verified profile name with badge
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                fullName.ifBlank { "Verified Seller" },
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onBackground,
-            )
-            Spacer(Modifier.width(6.dp))
-            Surface(
-                color = TerritoryAccent,
-                shape = RoundedCornerShape(6.dp),
-            ) {
-                Row(
-                    Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Default.Verified, null, tint = Color.White, modifier = Modifier.size(12.dp))
-                    Spacer(Modifier.width(3.dp))
-                    Text(
-                        "VERIFIED",
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
-                        color = Color.White,
-                    )
-                }
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-        Text(
-            "DigiLocker has successfully authenticated your credentials. Your verified name is now set across your profile and listings.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
-            textAlign = TextAlign.Center,
-        )
-
-        Spacer(Modifier.height(20.dp))
-
         // Details summary card
         Surface(
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(18.dp),
             color = Color.White,
             modifier = Modifier
                 .fillMaxWidth()
-                .border(1.dp, Color(0x1F000000), RoundedCornerShape(12.dp)),
+                .border(1.dp, Color(0x1F000000), RoundedCornerShape(18.dp)),
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                DetailRow(label = "Verified Name", value = fullName)
+                DetailRow(label = "Display name", value = fullName)
                 DetailRow(label = "Document", value = idType.label)
                 DetailRow(label = "Doc Number", value = maskedId)
-                DetailRow(label = "Authentication Provider", value = "DigiLocker Verified")
-                DetailRow(label = "Seller Status", value = "Verified Seller (Eligible to List)")
+                DetailRow(label = "Mode", value = "DigiLocker demo")
             }
         }
 
@@ -630,9 +486,9 @@ private fun KycSuccessProfileStep(
         Button(
             onClick = onContinue,
             modifier = Modifier.fillMaxWidth().height(52.dp),
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(18.dp),
         ) {
-            Text("Proceed to Create Listing →")
+            Text(if (fromProfile) "Back to profile" else "Create listing")
         }
 
         Spacer(Modifier.height(24.dp))

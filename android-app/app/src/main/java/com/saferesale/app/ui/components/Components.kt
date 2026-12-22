@@ -36,18 +36,9 @@ fun GlassCard(
 ) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
-            .border(
-                width = 1.dp,
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
-                        MaterialTheme.colorScheme.outline.copy(alpha = 0.1f),
-                    )
-                ),
-                shape = RoundedCornerShape(20.dp)
-            )
+            .clip(RoundedCornerShape(22.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .65f), RoundedCornerShape(22.dp))
             .padding(16.dp),
         content = content
     )
@@ -60,11 +51,11 @@ fun SectionHeader(
     modifier: Modifier = Modifier
 ) {
     Text(
-        text = title.uppercase(),
-        style = MaterialTheme.typography.labelSmall.copy(
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 2.sp,
-            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
+        text = title,
+        style = MaterialTheme.typography.titleMedium.copy(
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = (-0.3).sp,
+            color = MaterialTheme.colorScheme.onSurface,
         ),
         modifier = modifier.padding(bottom = 8.dp)
     )

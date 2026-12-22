@@ -148,9 +148,9 @@ fun ExploreScreen(
                         Surface(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(46.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                .height(54.dp),
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         ) {
                             Row(
@@ -267,7 +267,7 @@ fun ExploreScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (loading && items.isEmpty()) "Searching verified listings..." else if (items.size == 1) "1 result" else "${items.size} results loaded",
+                            text = if (loading && items.isEmpty()) "Searching…" else if (items.size == 1) "1 result" else "${items.size} results",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontWeight = FontWeight.Medium
@@ -276,13 +276,13 @@ fun ExploreScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             // Sort Pill
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
                                 modifier = Modifier.clickable { showSort = true }
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(Icons.Default.Sort, contentDescription = null, modifier = Modifier.size(14.dp), tint = TerritoryAccent)
@@ -297,13 +297,13 @@ fun ExploreScreen(
 
                             // Filter Pill
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (selectedCategory != null) TerritoryAccent.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (selectedCategory != null) TerritoryAccent.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant,
                                 border = BorderStroke(1.dp, if (selectedCategory != null) TerritoryAccent else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
                                 modifier = Modifier.clickable { showFilter = true }
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
@@ -314,7 +314,7 @@ fun ExploreScreen(
                                     )
                                     Spacer(Modifier.width(4.dp))
                                     Text(
-                                        if (selectedCategory != null) formatCategory(selectedCategory!!) else "Filter",
+                                        "Filter",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         color = if (selectedCategory != null) TerritoryAccent else MaterialTheme.colorScheme.onSurface
@@ -412,7 +412,7 @@ fun ExploreScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "Filter by Category",
+                        "Choose a category",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )
@@ -429,7 +429,7 @@ fun ExploreScreen(
                 when (val c = categoriesState) {
                     is ApiState.Success -> {
                         val options = listOf<Pair<String?, String>>(
-                            null to "All Categories",
+                            null to "All categories",
                         ) + c.data.map { it.category to formatCategory(it.category) }
 
                         options.forEach { (value, label) ->

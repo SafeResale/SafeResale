@@ -5,6 +5,9 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -53,7 +56,7 @@ fun DiagnosisRightsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Diagnostic Rights") },
+                title = { Text("Device access") },
                 navigationIcon = {
                     IconButton(onClick = onBack) { Text("\u2190") }
                 }
@@ -64,23 +67,17 @@ fun DiagnosisRightsScreen(
             Modifier
                 .fillMaxSize()
                 .padding(pad)
-                .padding(24.dp),
+                .verticalScroll(rememberScrollState()).padding(18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+            verticalArrangement = Arrangement.Top
         ) {
-            Text(
-                "Grant diagnostic rights",
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "To run the full hardware diagnosis on this device, SafeResale needs access to the camera, microphone, location and Bluetooth. Please grant these permissions to continue.",
-                textAlign = TextAlign.Center,
-                fontSize = 14.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            com.saferesale.app.ui.components.InkPanel {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("DEVICE CHECK", color = com.saferesale.app.ui.theme.BrandLime, style = MaterialTheme.typography.labelMedium)
+                    Text("Before you start", style = MaterialTheme.typography.headlineMedium, color = Color.White)
+                    Text("Allow access to test the hardware on this device.", style = MaterialTheme.typography.bodyMedium, color = Color.White)
+                }
+            }
             Spacer(Modifier.height(20.dp))
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -92,10 +89,16 @@ fun DiagnosisRightsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(perm.substringAfterLast("."), fontSize = 13.sp)
+                            Text(when (perm) {
+                                Manifest.permission.CAMERA -> "Camera"
+                                Manifest.permission.RECORD_AUDIO -> "Microphone"
+                                Manifest.permission.ACCESS_FINE_LOCATION -> "Precise location"
+                                Manifest.permission.BLUETOOTH_CONNECT -> "Bluetooth"
+                                else -> perm.substringAfterLast(".")
+                            }, Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.titleMedium)
                             Icon(
                                 if (granted) Icons.Default.Check else Icons.Default.Close,
-                                contentDescription = null,
+                                contentDescription = if (granted) "Allowed" else "Not allowed",
                                 tint = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -108,7 +111,7 @@ fun DiagnosisRightsScreen(
                 onClick = { permissionState.launchMultiplePermissionRequest() },
                 modifier = Modifier.fillMaxWidth().height(50.dp)
             ) {
-                Text("Grant Rights")
+                Text("Review permissions")
             }
             Spacer(Modifier.height(12.dp))
             TextButton(onClick = onBack) { Text("Cancel") }

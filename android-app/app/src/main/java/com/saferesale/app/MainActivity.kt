@@ -162,6 +162,7 @@ class MainActivity : ComponentActivity(), PaymentResultWithDataListener {
                     }
                     composable("main") {
                         MarketMainScreen(
+                            onVerifySeller = { nav.navigate("profile_kyc") },
                             token = token,
                             onStartCheck = {
                                 // Gate the sell flow behind a one-time seller KYC step.
@@ -197,6 +198,10 @@ class MainActivity : ComponentActivity(), PaymentResultWithDataListener {
                         )
                     }
                     // ── Seller KYC — shown once before the first listing ──
+                    composable("profile_kyc") {
+                        SellerKycScreen(token = token, onDone = { nav.popBackStack() },
+                            onBack = { nav.popBackStack() }, fromProfile = true)
+                    }
                     composable("seller_kyc") {
                         SellerKycScreen(
                             token = token,
@@ -512,11 +517,16 @@ fun BenchScaffold(
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 TopAppBar(
+                    colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
+                        containerColor = com.saferesale.app.ui.theme.BrandInk,
+                        titleContentColor = androidx.compose.ui.graphics.Color.White,
+                        navigationIconContentColor = com.saferesale.app.ui.theme.BrandLime),
                     title = {
                         val currentRoute by benchNav.currentBackStackEntryFlow
                             .collectAsState(initial = benchNav.currentBackStackEntry)
                         Text(
                             text = titleFor(currentRoute?.destination?.route),
+                            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
                         )
                     },
@@ -535,7 +545,7 @@ fun BenchScaffold(
                             Icon(
                                 if (darkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
                                 contentDescription = "Toggle theme",
-                                tint = MaterialTheme.colorScheme.primary
+                                tint = com.saferesale.app.ui.theme.BrandLime
                             )
                         }
                     }

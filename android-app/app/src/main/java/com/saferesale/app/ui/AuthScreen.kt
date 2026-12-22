@@ -2,6 +2,10 @@ package com.saferesale.app.ui
 
 import com.saferesale.app.ui.theme.BrandInk
 import com.saferesale.app.ui.theme.BrandLime
+import com.saferesale.app.ui.components.*
+import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
 import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -56,6 +60,13 @@ import java.util.concurrent.TimeUnit
 @Composable
 fun AuthScreen(onAuthed: (String) -> Unit) {
     val ctx = LocalContext.current
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    fun finishSignIn(token: String) {
+        keyboard?.hide()
+        focus.clearFocus()
+        onAuthed(token)
+    }
     val activity = ctx as? Activity
     val auth = remember { FirebaseAuth.getInstance() }
     val scope = rememberCoroutineScope()
@@ -85,7 +96,7 @@ fun AuthScreen(onAuthed: (String) -> Unit) {
                 val idToken = user.getIdToken(false).await().token ?: throw IllegalStateException("No Firebase ID token")
                 val res = ApiClient.service.firebaseLogin(FirebaseIdTokenReq(idToken))
                 TokenStore.save(ctx, res.access_token, res.refresh_token)
-                onAuthed(res.access_token)
+                finishSignIn(res.access_token)
             } catch (e: FirebaseAuthInvalidCredentialsException) {
                 error = "The code is incorrect or expired — try again."
                 loading = false
@@ -122,6 +133,7 @@ fun AuthScreen(onAuthed: (String) -> Unit) {
     }
 
     fun sendOtp(forceResend: Boolean = false) {
+        keyboard?.hide()
         activity ?: run { error = "Invalid activity context"; return }
         val fullPhone = normalized()
         if (fullPhone.length < 10) { error = "Enter a valid phone number"; return }
@@ -143,6 +155,7 @@ fun AuthScreen(onAuthed: (String) -> Unit) {
 
     // Email + password login (used by admin/operator accounts).
     fun signInWithEmail() {
+        keyboard?.hide()
         if (email.isBlank() || password.isBlank()) { error = "Enter your email and password"; return }
         loading = true
         error = ""
@@ -150,7 +163,7 @@ fun AuthScreen(onAuthed: (String) -> Unit) {
             try {
                 val res = ApiClient.service.login(LoginReq(email.trim(), password))
                 TokenStore.save(ctx, res.access_token, res.refresh_token)
-                onAuthed(res.access_token)
+                finishSignIn(res.access_token)
             } catch (e: Exception) {
                 error = e.message ?: "Invalid email or password"
                 loading = false
@@ -194,7 +207,7 @@ fun AuthScreen(onAuthed: (String) -> Unit) {
                         ?: throw IllegalStateException("No Firebase ID token")
                     val res = ApiClient.service.firebaseLogin(FirebaseIdTokenReq(fbToken))
                     TokenStore.save(ctx, res.access_token, res.refresh_token)
-                    onAuthed(res.access_token)
+                    finishSignIn(res.access_token)
                 } catch (e: Exception) {
                     error = e.message ?: "Google sign-in failed"
                     loading = false
@@ -211,49 +224,58 @@ fun AuthScreen(onAuthed: (String) -> Unit) {
         }
     }
 
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    androidx.activity.compose.BackHandler(step != "phone" && !loading) {
+        step = "phone"
+        error = ""
+        otp = ""
+        password = ""
+    }
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         Column(
-            Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp),
+            Modifier.fillMaxSize().safeDrawingPadding().imePadding()
+                .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(Modifier.height(28.dp))
-            // Brand header (glass tile like the reference app)
-            Image(
-                painter = painterResource(R.mipmap.ic_launcher_round),
-                contentDescription = "SafeResale",
-                modifier = Modifier
-                    .size(118.dp)
-                    .clip(RoundedCornerShape(20.dp))
-            )
-            Spacer(Modifier.height(20.dp))
-            Text("Welcome", style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.ExtraBold))
-            Text(
-                "Find your next pre-owned favourite",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f)
-            )
-            Spacer(Modifier.height(40.dp))
-
+            if (step != "phone") {
+                InkPanel {
+                    Row(Modifier.fillMaxWidth().padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Image(painterResource(R.mipmap.ic_launcher_round), null, Modifier.size(48.dp).clip(CircleShape))
+                        Spacer(Modifier.width(12.dp))
+                        Text("SafeResale", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                    }
+                }
+            }
             if (step == "phone") {
-                Text(
-                    "Phone number",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.align(Alignment.Start)
-                )
-                Spacer(Modifier.height(16.dp))
+                InkPanel {
+                    Column(Modifier.padding(20.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Image(painterResource(R.mipmap.ic_launcher_round), "SafeResale",
+                                Modifier.size(46.dp).clip(CircleShape))
+                            Spacer(Modifier.width(9.dp))
+                            Text("SafeResale", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                        }
+                        Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Buy smart.", style = MaterialTheme.typography.headlineMedium, color = Color.White)
+                                Text("Sell easy.", style = MaterialTheme.typography.headlineMedium, color = BrandLime)
+                            }
+                            GearArt(Modifier.fillMaxWidth(.49f).height(146.dp))
+                        }
+                    }
+                }
+                Spacer(Modifier.height(26.dp))
+                Text("Let’s get started", style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.align(Alignment.Start))
+                Text("We’ll text you a one-time code.", style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.align(Alignment.Start).padding(top = 4.dp))
+                Spacer(Modifier.height(20.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CountryCodeBox(countryCode, onSelect = { countryCode = it })
                     Spacer(Modifier.width(8.dp))
                     OutlinedTextField(
                         value = phone,
                         onValueChange = { phone = it.filter { c -> c.isDigit() }.take(10) },
-                        label = { Text("Phone number") },
+                        placeholder = { Text("Phone number") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                         modifier = Modifier.weight(1f)
@@ -262,26 +284,27 @@ fun AuthScreen(onAuthed: (String) -> Unit) {
                 Spacer(Modifier.height(16.dp))
                 Button(
                     onClick = { sendOtp() },
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandLime, contentColor = BrandInk,
+                        disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant),
                     enabled = !loading && phone.replace(" ", "").length >= 10,
                     modifier = Modifier.fillMaxWidth().height(52.dp),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(17.dp)
                 ) {
-                    if (loading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) else Text("Continue")
+                    if (loading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = LocalContentColor.current) else {
+                        Text("Send code", style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.width(10.dp))
+                        Icon(Icons.Default.ArrowForward, null, Modifier.size(19.dp))
+                    }
                 }
             } else if (step == "email") {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { step = "phone"; error = ""; password = "" }) { Text("← Phone login") }
-                    Spacer(Modifier.weight(1f))
-                    Text(
-                        "Admin & support accounts",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.4f),
-                    )
                 }
                 Text(
                     "Sign in with email",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp)
+                    style = MaterialTheme.typography.headlineMedium,
+                    modifier = Modifier.align(Alignment.Start).padding(top = 22.dp)
                 )
                 Spacer(Modifier.height(16.dp))
                 OutlinedTextField(
@@ -305,11 +328,12 @@ fun AuthScreen(onAuthed: (String) -> Unit) {
                 Spacer(Modifier.height(16.dp))
                 Button(
                     onClick = { signInWithEmail() },
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandLime, contentColor = BrandInk),
                     enabled = !loading && email.isNotBlank() && password.isNotBlank(),
                     modifier = Modifier.fillMaxWidth().height(52.dp),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(17.dp)
                 ) {
-                    if (loading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) else Text("Login")
+                    if (loading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = LocalContentColor.current) else Text("Sign in")
                 }
             } else {
                 Row(
@@ -323,8 +347,8 @@ fun AuthScreen(onAuthed: (String) -> Unit) {
                 }
                 Text(
                     "Verify your code",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp)
+                    style = MaterialTheme.typography.headlineMedium,
+                    modifier = Modifier.align(Alignment.Start).padding(top = 22.dp)
                 )
                 Spacer(Modifier.height(16.dp))
                 OutlinedTextField(
@@ -333,17 +357,18 @@ fun AuthScreen(onAuthed: (String) -> Unit) {
                     label = { Text("6-digit code") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    visualTransformation = PasswordVisualTransformation(),
+                    textStyle = MaterialTheme.typography.headlineSmall.copy(letterSpacing = 9.sp),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(16.dp))
                 Button(
                     onClick = { signInWithCredential(PhoneAuthProvider.getCredential(verificationId!!, otp)) },
-                    enabled = !loading && otp.length == 6,
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandLime, contentColor = BrandInk),
+                    enabled = !loading && otp.length == 6 && verificationId != null,
                     modifier = Modifier.fillMaxWidth().height(52.dp),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(17.dp)
                 ) {
-                    if (loading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) else Text("Verify & continue")
+                    if (loading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = LocalContentColor.current) else Text("Verify & continue")
                 }
                 if (resendIn > 0) {
                     Text(
@@ -364,26 +389,27 @@ fun AuthScreen(onAuthed: (String) -> Unit) {
                     style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 12.dp))
             }
 
-            // Divider + Google
-            Row(Modifier.fillMaxWidth().padding(vertical = 28.dp), verticalAlignment = Alignment.CenterVertically) {
-                HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
-                Text("  or  ", style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.4f))
-                HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
-            }
-            GoogleButton(onClick = { googleLauncher.launch(googleClient.signInIntent) })
-            if (step != "email") TextButton(
-                onClick = { step = "email"; error = ""; otp = "" },
-                modifier = Modifier.padding(top = 2.dp)
-            ) {
-                Text("Sign in with email & password", color = MaterialTheme.colorScheme.primary)
-            }
+            if (step == "phone") {
+                Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                    HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+                    Text("  or  ", style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+                }
+                GoogleButton(onClick = { googleLauncher.launch(googleClient.signInIntent) })
+                TextButton(
+                    onClick = { step = "email"; error = ""; otp = "" },
+                    modifier = Modifier.padding(top = 2.dp)
+                ) {
+                    Text("Use email instead", color = MaterialTheme.colorScheme.primary)
+                }
 
-            Spacer(Modifier.height(28.dp))
+            }
+            Spacer(Modifier.height(12.dp))
             Text(
                 "By continuing you agree to the SafeResale terms.",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.4f),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.align(Alignment.CenterHorizontally)
             )
 
@@ -398,10 +424,11 @@ private fun CountryCodeBox(code: String, onSelect: (String) -> Unit) {
         OutlinedButton(
             onClick = { expanded = true },
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(17.dp),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 18.dp)
         ) {
             Text(code, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+            Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp))
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             listOf("+91", "+1", "+44", "+971", "+966", "+61", "+971").distinct().forEach { c ->
@@ -416,7 +443,7 @@ private fun GoogleButton(onClick: () -> Unit) {
     OutlinedButton(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth().height(52.dp),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(17.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
         Box(

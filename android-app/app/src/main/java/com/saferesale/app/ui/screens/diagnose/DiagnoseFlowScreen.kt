@@ -1,5 +1,6 @@
 package com.saferesale.app.ui.screens.diagnose
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -38,10 +39,10 @@ import kotlinx.coroutines.withContext
 /**
  * DiagnoseFlowScreen
  *
- * Implements the SafeResale Device Diagnosis flow on the listing device:
+ * Implements the SafeResale Device check flow on the listing device:
  * 1. Asks confirmation: "Are you selling this device?" (or laptop)
  *    - Cancel: stops without creating diagnosis session or running tests.
- *    - Yes, Continue: creates session and generates secure pairing token.
+ *    - Continue: creates session and generates secure pairing token.
  * 2. If category is Laptop:
  *    - Provides a direct Web Diagnostic Link (https://moonbase.qzz.io/laptopdiagnosis/?token=...)
  *    - Provides Copy Link and Share Link buttons so the seller can open it on their laptop.
@@ -71,14 +72,14 @@ fun DiagnoseFlowScreen(
         cat in listOf("laptop", "computer", "pc", "macbook", "notebook", "desktop")
     }
 
-    var stage by remember { mutableStateOf("confirm") } // confirm | creating | token | done | error
-    var pairingToken by remember { mutableStateOf<String?>(null) }
-    var sessionId by remember { mutableStateOf<String?>(null) }
-    var expiresAt by remember { mutableStateOf<Double?>(null) }
-    var statusText by remember { mutableStateOf("Awaiting confirmation") }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    var diagnosisState by remember { mutableStateOf("awaiting_confirmation") }
-    var diagnosticScore by remember { mutableStateOf<Int?>(null) }
+    var stage by rememberSaveable(listingId) { mutableStateOf("confirm") } // confirm | creating | token | done | error
+    var pairingToken by rememberSaveable(listingId) { mutableStateOf<String?>(null) }
+    var sessionId by rememberSaveable(listingId) { mutableStateOf<String?>(null) }
+    var expiresAt by rememberSaveable(listingId) { mutableStateOf<Double?>(null) }
+    var statusText by rememberSaveable(listingId) { mutableStateOf("Awaiting confirmation") }
+    var errorMessage by rememberSaveable(listingId) { mutableStateOf<String?>(null) }
+    var diagnosisState by rememberSaveable(listingId) { mutableStateOf("awaiting_confirmation") }
+    var diagnosticScore by rememberSaveable(listingId) { mutableStateOf<Int?>(null) }
     var copiedToast by remember { mutableStateOf(false) }
     var copiedLinkToast by remember { mutableStateOf(false) }
 
@@ -139,7 +140,7 @@ fun DiagnoseFlowScreen(
             statusText = if (isLaptop) {
                 "Waiting for laptop to open diagnostic link..."
             } else {
-                "Waiting for Diagnosis app to pair using the token above."
+                "Waiting for the device to connect…"
             }
             errorMessage = null
             stage = "token"
@@ -169,7 +170,7 @@ fun DiagnoseFlowScreen(
                     "token_generated" -> if (isLaptop) {
                         "Waiting for laptop to open diagnostic link..."
                     } else {
-                        "Waiting for Diagnosis app to pair using the token above."
+                        "Waiting for the device to connect…"
                     }
                     "paired" -> if (isLaptop) {
                         "Laptop connected! Running hardware tests in browser..."
@@ -232,7 +233,7 @@ fun DiagnoseFlowScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(if (isLaptop) "Laptop Diagnostics" else "Device Diagnosis") },
+                title = { Text(if (isLaptop) "Laptop check" else "Device check") },
                 navigationIcon = {
                     IconButton(onClick = onBack) { Text("\u2190") }
                 }
@@ -250,30 +251,16 @@ fun DiagnoseFlowScreen(
         ) {
             when (stage) {
                 "confirm" -> {
-                    Icon(
-                        Icons.Default.Devices,
-                        contentDescription = null,
-                        modifier = Modifier.size(64.dp),
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    Text(
-                        if (isLaptop) "Are you selling this laptop?" else "Are you selling this device?",
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        if (isLaptop) {
-                            "SafeResale provides a browser-based hardware diagnostic suite to verify the laptop's display, keyboard, trackpad, webcam, audio, and battery. We'll generate a secure link to open on the laptop."
-                        } else {
-                            "To help buyers understand the device's condition, you can run a diagnostic test and include the verified results in your listing."
-                        },
-                        textAlign = TextAlign.Center,
-                        fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    com.saferesale.app.ui.components.InkPanel {
+                        Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Icon(Icons.Default.Devices, null, Modifier.size(48.dp), tint = com.saferesale.app.ui.theme.BrandLime)
+                            Text(if (isLaptop) "Test your laptop" else "Test your device",
+                                style = MaterialTheme.typography.headlineSmall, color = androidx.compose.ui.graphics.Color.White)
+                            Text(if (isLaptop) "Open a link on your laptop to check the display, keyboard, trackpad, camera, audio and battery."
+                                else "Run hardware tests and include the results in your listing.",
+                                style = MaterialTheme.typography.bodyMedium, color = androidx.compose.ui.graphics.Color.White)
+                        }
+                    }
                     Spacer(Modifier.height(28.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -292,9 +279,10 @@ fun DiagnoseFlowScreen(
                             },
                             modifier = Modifier.weight(1f).height(48.dp)
                         ) {
-                            Text(if (isLaptop) "Generate Link" else "Yes, Continue")
+                            Text(if (isLaptop) "Get link" else "Continue")
                         }
                     }
+                    TextButton(onClick = onSkip) { Text("Continue without tests") }
                 }
                 "creating" -> {
                     CircularProgressIndicator(modifier = Modifier.size(48.dp))
@@ -438,9 +426,17 @@ fun DiagnoseFlowScreen(
 
                         Spacer(Modifier.height(16.dp))
                     } else {
-                        // Standard Mobile Diagnosis Token Display
+                        if (onDiagnoseThisDevice != null && pairingToken != null) {
+                            Button(onClick = { onDiagnoseThisDevice(pairingToken!!) },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)) {
+                                Text("Test this phone", style = MaterialTheme.typography.titleMedium)
+                            }
+                            Spacer(Modifier.height(20.dp))
+                            Text("Using another phone?", style = MaterialTheme.typography.titleLarge)
+                            Spacer(Modifier.height(8.dp))
+                        }
                         Text(
-                            "Open the SafeResale Diagnosis app and enter this token to connect your device.",
+                            "On the phone you’re selling, open Profile and choose Test this device.",
                             textAlign = TextAlign.Center,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Medium
@@ -465,11 +461,11 @@ fun DiagnoseFlowScreen(
                                 Spacer(Modifier.height(8.dp))
                                 Text(
                                     pairingToken ?: "...",
-                                    fontSize = 28.sp,
+                                    fontSize = 17.sp,
                                     fontWeight = FontWeight.Bold,
                                     fontFamily = FontFamily.Monospace,
                                     textAlign = TextAlign.Center,
-                                    letterSpacing = 2.sp
+                                    letterSpacing = 0.sp
                                 )
                                 Spacer(Modifier.height(12.dp))
                                 Row(
@@ -569,18 +565,8 @@ fun DiagnoseFlowScreen(
                         Spacer(Modifier.height(12.dp))
                     }
 
-                    if (!isLaptop && onDiagnoseThisDevice != null && pairingToken != null) {
-                        OutlinedButton(
-                            onClick = { onDiagnoseThisDevice(pairingToken!!) },
-                            modifier = Modifier.fillMaxWidth().height(48.dp)
-                        ) {
-                            Text("Selling this phone? Diagnose here")
-                        }
-                        Spacer(Modifier.height(12.dp))
-                    }
-
                     TextButton(onClick = onSkip) {
-                        Text("Skip diagnosis for now")
+                        Text("Continue without tests")
                     }
                 }
                 "done" -> {
@@ -592,7 +578,7 @@ fun DiagnoseFlowScreen(
                     )
                     Spacer(Modifier.height(16.dp))
                     Text(
-                        if (isLaptop) "Laptop Diagnostics Complete" else "Diagnosis Complete",
+                        if (isLaptop) "Laptop check Complete" else "Diagnosis Complete",
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -608,7 +594,7 @@ fun DiagnoseFlowScreen(
                     )
                     diagnosticScore?.let {
                         Spacer(Modifier.height(12.dp))
-                        Text("Score: $it/100", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                        com.saferesale.app.ui.components.ScorePanel(it, "Diagnostics", "Hardware tested", "Results linked to this listing")
                     }
                     Spacer(Modifier.height(24.dp))
                     Button(onClick = onDone, modifier = Modifier.fillMaxWidth().height(48.dp)) {

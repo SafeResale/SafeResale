@@ -1,6 +1,12 @@
 package com.saferesale.app.ui
 
 import android.content.Intent
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import com.saferesale.app.ui.components.*
+import com.saferesale.app.ui.theme.*
+import kotlin.math.roundToInt
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -61,23 +67,23 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
     val scope = rememberCoroutineScope()
 
     fun run() {
-        if (token == null || listingId == null) { error = "Login + listing required"; return }
+        if (token == null || listingId == null) { error = "Sign in and select a listing to continue."; return }
         running = true
         error = ""
         scope.launch {
             try {
                 val auth = "Bearer $token"
-                phase = "1/4 Running vision (defects + condition)…"
+                phase = "Checking photos and condition…"
                 vision = ApiClient.service.runVision(listingId, auth)
-                phase = "2/4 Computing risk…"
+                phase = "Checking for risks…"
                 risk = ApiClient.service.computeRisk(listingId, auth)
-                phase = "3/4 Fetching synced results…"
+                phase = "Preparing your report…"
                 scores = ApiClient.service.latestScores(listingId, auth)
                 // The hardware bench only applies to device categories; other
                 // categories (books, furniture, sports…) are scored on photos,
                 // vision and risk alone.
                 if (category in DIAGNOSTIC_CATEGORIES) {
-                    phase = "4/4 Grading verified hardware diagnostics…"
+                    phase = "Reviewing hardware tests…"
                     val diagMap = scores?.get("diagnostics") as? Map<*, *>
                     val diagScore = (scores?.get("diagnostic_score") as? Number)?.toInt()
                     if (diagMap != null && diagScore != null) {
@@ -106,7 +112,7 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
                         bench = null
                     }
                 } else {
-                    phase = "4/4 Finalizing…"
+                    phase = "Finishing up…"
                     bench = null
                 }
                 phase = "Done"
@@ -127,12 +133,22 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
     val submissionUrl = (listingState as? ApiState.Success)?.data?.submission_url
     val clipboard = LocalClipboardManager.current
 
-    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp).verticalScroll(rememberScrollState())) {
+    Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp)) {
         val scoreHeading = if (category in DIAGNOSTIC_CATEGORIES) "Device score" else "Listing score"
+        Steps(2)
+        Spacer(Modifier.height(18.dp))
         Text(scoreHeading, style = MaterialTheme.typography.headlineMedium)
 
         Spacer(Modifier.height(8.dp))
-        if (phase != "Done") Text(phase, style = MaterialTheme.typography.bodyMedium)
+        if (phase != "Done" && error.isEmpty()) {
+            InkPanel {
+                Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                    Text(phase, style = MaterialTheme.typography.titleMedium, color = Color.White)
+                    LinearProgressIndicator(Modifier.fillMaxWidth(), color = BrandLime, trackColor = Color.White.copy(.18f))
+                    Text("Keep this screen open while we check your listing.", color = Color.White)
+                }
+            }
+        }
         if (error.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
             Surface(
@@ -173,129 +189,27 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
             }
         }
 
-        // Aggregate bench score
-        bench?.let { b ->
-            Card(Modifier.fillMaxWidth().padding(top = 12.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
-                Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("${b.total}/100", style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.Bold))
-                    Text(b.band, style = MaterialTheme.typography.titleMedium)
-                    val diagScore = (scores?.get("diagnostic_score") as? Number)?.toInt()
-                    Text("Backend contract score: ${diagScore ?: "…"}/100 · ${b.modules.count { it.counted }}/${b.modules.size} modules counted",
-                        style = MaterialTheme.typography.bodySmall)
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            Text("Hardware modules", style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(8.dp))
-            b.modules.chunked(2).forEach { row ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    row.forEach { m -> ModuleTile(m, Modifier.weight(1f)) }
-                    if (row.size == 1) Spacer(Modifier.weight(1f))
-                }
-                Spacer(Modifier.height(8.dp))
-            }
+        if (phase != "Done") {
+            if (!running) TextButton(onClick = onDone) { Text("Back to home") }
+            return@Column
         }
-
-        if (bench == null && category in DIAGNOSTIC_CATEGORIES) {
-            Card(
-                Modifier.fillMaxWidth().padding(top = 12.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-            ) {
-                Column(Modifier.padding(16.dp)) {
-                    Text("Device Health", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Device has not been tested. Hardware and internal components have not been independently verified.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
         val images = strMap(scores?.get("images"))
         val condition = strMap(scores?.get("condition") ?: vision?.get("condition"))
         val decision = strMap(scores?.get("decision") ?: risk?.get("decision"))
         val badge = (scores?.get("risk") as? Map<*, *>)?.get("badge") ?: risk?.get("badge")
         val hardStops = ((decision["hard_stops"] as? List<*>) ?: emptyList<Any>())
 
-        Card(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-            Column(Modifier.padding(16.dp)) {
-                Text("Photo checks", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(6.dp))
-                Text("${(images["count"] as? Number)?.toInt() ?: 0} photos analysed", style = MaterialTheme.typography.bodyMedium)
-                Text("Condition: ${condition["label"] ?: condition["class"] ?: "Pending"}", style = MaterialTheme.typography.bodyMedium)
-                val visual = vision?.get("visual_analysis") as? Map<*, *>
-                if (visual?.get("status") == "skipped") {
-                    Text("Automatic product identification unavailable", style = MaterialTheme.typography.bodySmall)
-                }
-            }
+        val trust = (strMap(scores?.get("trust"))["score"] as? Number)?.toInt() ?: (risk?.get("adjusted_score") as? Number)?.let { (100 - it.toDouble()).roundToInt().coerceIn(0, 100) }
+        val statusText = when (decision["status"]) {
+            "approved" -> "Listing approved"
+            "blocked" -> "Listing blocked"
+            "review" -> "In review"
+            else -> "Decision pending"
         }
-
-        val assessment = scores?.get("assessment") as? Map<*, *>
-        if (assessment != null) {
-            val identity = assessment["product_identity"] as? Map<*, *>
-            val overall = assessment["overall_assessment"]?.toString()
-            val unverified = assessment["unverified_claims"] as? List<*>
-            val discrepancies = assessment["discrepancies"] as? List<*>
-
-            Card(
-                Modifier.fillMaxWidth().padding(top = 12.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
-            ) {
-                Column(Modifier.padding(16.dp)) {
-                    Text("Product assessment", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(6.dp))
-                    if (identity != null) {
-                        Text(
-                            listOfNotNull(identity["brand"], identity["model"])
-                                .filterNot { it.toString().equals("unknown", true) }
-                                .joinToString(" ").ifBlank { "Model unconfirmed" },
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                    if (!overall.isNullOrBlank()) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(overall, style = MaterialTheme.typography.bodySmall)
-                    }
-                    if (!discrepancies.isNullOrEmpty()) {
-                        Spacer(Modifier.height(6.dp))
-                        discrepancies.forEach { disc ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(disc.toString(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                    }
-                    if (!unverified.isNullOrEmpty()) {
-                        Spacer(Modifier.height(6.dp))
-                        Text("Unverified: ${unverified.joinToString(", ")}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-        }
-
-        if (risk != null) {
-            Card(Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                Column(Modifier.padding(16.dp)) {
-                    val isDeviceCategory = category.trim().lowercase() in DIAGNOSTIC_CATEGORIES
-                    Text("Risk", style = MaterialTheme.typography.titleMedium)
-                    Text("Adjusted: ${risk!!["adjusted_score"]}  (raw ${risk!!["raw_score"]})")
-                    if (isDeviceCategory) {
-                        Text("Physical: ${(strMap(risk!!["physical_risk"]))["score"]}  •  " +
-                            "Diagnostic: ${(strMap(risk!!["diagnostic_risk"]))["score"]}  •  " +
-                            "Behavioral: ${(strMap(risk!!["behavioral_risk"]))["score"]}")
-                    } else {
-                        Text("Physical: ${(strMap(risk!!["physical_risk"]))["score"]}  •  " +
-                            "Behavioral: ${(strMap(risk!!["behavioral_risk"]))["score"]}")
-                    }
-                }
-            }
-        }
-
+        val photoCount = (images["count"] as? Number)?.toInt() ?: 0
+        val conditionName = condition["label"] ?: condition["class"] ?: "Pending"
+        ScorePanel(trust, if (trust == null) "Verification" else "Trust score", statusText,
+            "$photoCount photos · $conditionName condition")
         if (decision.isNotEmpty()) {
             val status = decision["status"] as? String ?: "review"
             val color = when (status) {
@@ -307,7 +221,7 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
             val actionableTips = (decision["actionable_tips"] as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
             val hasMismatch = reviewReasons.any { it.contains("Device mismatch", ignoreCase = true) } || decision["reason_code"] == "REVIEW_DEVICE_MISMATCH"
 
-            Card(
+            if (status != "approved" || hardStops.isNotEmpty() || reviewReasons.isNotEmpty()) Card(
                 Modifier.fillMaxWidth().padding(top = 12.dp),
                 colors = CardDefaults.cardColors(containerColor = if (status == "approved") MaterialTheme.colorScheme.primaryContainer else color.copy(alpha = 0.12f)),
                 border = BorderStroke(1.5.dp, color.copy(alpha = 0.5f))
@@ -424,7 +338,7 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
                     // Reasons why the listing is under review
                     if (reviewReasons.isNotEmpty()) {
                         Spacer(Modifier.height(12.dp))
-                        Text("Why is this listing in review?", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text("What we found", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(6.dp))
                         reviewReasons.forEach { reason ->
                             Row(Modifier.padding(vertical = 3.dp)) {
@@ -440,7 +354,7 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
                     // Actionable steps for seller to get listing approved
                     if (status != "approved" && actionableTips.isNotEmpty()) {
                         Spacer(Modifier.height(12.dp))
-                        Text("What you can do to resolve this:", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text("Next steps", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(6.dp))
                         actionableTips.forEachIndexed { idx, tip ->
                             Row(Modifier.padding(vertical = 2.dp)) {
@@ -453,15 +367,140 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
             }
         }
 
+        // Aggregate bench score
+        bench?.let { b ->
+            Spacer(Modifier.height(12.dp))
+            val diagScore = (scores?.get("diagnostic_score") as? Number)?.toInt()
+            ScorePanel(b.total, "Hardware", b.band,
+                "Diagnostics ${diagScore ?: "…"} / 100 · ${b.modules.count { it.counted }} of ${b.modules.size} modules tested")
+            Spacer(Modifier.height(12.dp))
+            Text("Hardware modules", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(8.dp))
+            b.modules.chunked(2).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { m -> ModuleTile(m, Modifier.weight(1f)) }
+                    if (row.size == 1) Spacer(Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+
+        if (bench == null && category in DIAGNOSTIC_CATEGORIES) {
+            Card(
+                Modifier.fillMaxWidth().padding(top = 12.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Device Health", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Device has not been tested. Hardware and internal components have not been independently verified.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        val visual = vision?.get("visual_analysis") as? Map<*, *>
+        if (visual?.get("status") == "skipped") {
+            Text("Automatic product identification unavailable", Modifier.padding(top = 12.dp),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        val assessment = scores?.get("assessment") as? Map<*, *>
+        var showAssessment by remember(listingId) { mutableStateOf(false) }
+        if (assessment != null) {
+            val identity = assessment["product_identity"] as? Map<*, *>
+            val overall = assessment["overall_assessment"]?.toString()
+            val unverified = assessment["unverified_claims"] as? List<*>
+            val discrepancies = assessment["discrepancies"] as? List<*>
+
+            Card(
+                Modifier.fillMaxWidth().padding(top = 12.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Product assessment", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                        TextButton(onClick = { showAssessment = !showAssessment }) {
+                            Text(if (showAssessment) "Show less" else "Read more")
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    if (identity != null) {
+                        Text(
+                            listOfNotNull(identity["brand"], identity["model"])
+                                .filterNot { it.toString().equals("unknown", true) }
+                                .joinToString(" ").ifBlank { "Model unconfirmed" },
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    if (!overall.isNullOrBlank() && showAssessment) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(overall, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (!discrepancies.isNullOrEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        discrepancies.forEach { disc ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(disc.toString(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                    if (!unverified.isNullOrEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(if (showAssessment) "Unverified: ${unverified.joinToString(", ")}" else "Some claims still need an in-person check.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+
+        risk?.let { result ->
+            Card(Modifier.fillMaxWidth().padding(top = 12.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Risk breakdown", style = MaterialTheme.typography.titleMedium)
+                    Text("Lower risk means a higher trust score.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    listOf("physical", "diagnostic", "behavioral").forEach { key ->
+                        if (key != "diagnostic" || category in DIAGNOSTIC_CATEGORIES) {
+                            val value = strMap(result["${key}_risk"])["score"] as? Number
+                            if (value != null) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(when (key) {
+                                        "physical" -> "Condition"
+                                        "diagnostic" -> "Diagnostics"
+                                        else -> "Activity"
+                                    }, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                                    Box(Modifier.weight(1f).height(7.dp).clip(RoundedCornerShape(50))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant)) {
+                                        Box(Modifier.fillMaxHeight().fillMaxWidth((value.toFloat()/100).coerceIn(0f,1f))
+                                            .background(MaterialTheme.colorScheme.primary))
+                                    }
+                                    Text(value.toString(), Modifier.padding(start = 12.dp), style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                        }
+                    }
+                    HorizontalDivider()
+                    Text("Base ${result["raw_score"]}    ·    Adjusted ${result["adjusted_score"]}", style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
+
         Spacer(Modifier.height(16.dp))
 
         if (submissionUrl != null) {
             Card(Modifier.fillMaxWidth().padding(top = 4.dp)) {
                 Column(Modifier.padding(16.dp)) {
-                    Text("Share score link", style = MaterialTheme.typography.titleMedium)
+                    Text("Share with a technician", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Send this link to the technician running the visual report. The moderated score becomes this listing's Trust badge.",
+                        "Send this link for an in-person inspection. The final report can update your trust score.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -481,7 +520,7 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
                                     type = "text/plain"
                                     putExtra(Intent.EXTRA_TEXT, submissionUrl)
                                 }
-                                ctx.startActivity(Intent.createChooser(send, "Share score link"))
+                                ctx.startActivity(Intent.createChooser(send, "Share with a technician"))
                             },
                             modifier = Modifier.weight(1f),
                         ) {
@@ -495,7 +534,7 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
         }
 
         Spacer(Modifier.height(16.dp))
-        Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("Back to Home") }
+        Button(onClick = onDone, modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)) { Text("Back to home") }
     }
 }
 

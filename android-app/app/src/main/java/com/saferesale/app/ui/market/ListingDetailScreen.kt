@@ -53,6 +53,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import com.saferesale.app.ui.theme.BrandLime
+import com.saferesale.app.ui.theme.BrandInk
+import androidx.compose.foundation.border
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -96,8 +101,9 @@ fun ListingDetailScreen(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var isDeleting by remember { mutableStateOf(false) }
 
-    val listingState = rememberApi(listingId) { MarketplaceRepository.listing(token, listingId) }
-    val scoresState = rememberApi(listingId) {
+    var retry by remember { mutableIntStateOf(0) }
+    val listingState = rememberApi(listingId to retry) { MarketplaceRepository.listing(token, listingId) }
+    val scoresState = rememberApi(listingId to retry) {
         MarketplaceRepository.latestScores(token, listingId)
     }
 
@@ -179,26 +185,17 @@ fun ListingDetailScreen(
     Scaffold(
         modifier = modifier,
         topBar = {
-            TopAppBar(
-                title = { Text("Ad details") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { onReport(listingId) }) {
-                        Icon(Icons.Default.Flag, contentDescription = "Report")
-                    }
-                },
-            )
+            if (currentListing == null) TopAppBar(title = {}, navigationIcon = {
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+            })
         },
         bottomBar = {
             val listing = (listingState as? ApiState.Success)?.data
             val isOwnListing = currentUserId != null && listing != null && currentUserId == listing.seller_id
             val decision = (scoresState as? ApiState.Success)?.data?.decision?.get("status")?.toString()
 
-            Surface(modifier = Modifier.navigationBarsPadding(), color = MaterialTheme.colorScheme.surface, shadowElevation = 8.dp) {
+            if (listing != null) Surface(modifier = Modifier.navigationBarsPadding(), color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp), shadowElevation = 4.dp) {
                 if (isOwnListing) {
                     val isDraft = listing?.status?.lowercase() == "draft"
                     Row(
@@ -228,15 +225,14 @@ fun ListingDetailScreen(
                         ) {
                             Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            val isDeviceCategory = currentListing?.category?.trim()?.lowercase() in DIAGNOSTIC_CATEGORIES
                             Text(
-                                if (isDraft) "Continue Listing" else if (isDeviceCategory) "Run Diagnosis Again" else "Manage Listing",
+                                if (isDraft) "Continue" else "Manage",
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                             )
                         }
                     }
-                } else if (listing != null && verifiedListing(listing) && decision !in unavailableDecisions) {
+                } else if (verifiedListing(listing) && decision !in unavailableDecisions) {
                     val escrowStatus = escrowOrder?.get("status")?.toString()?.lowercase()
                     val isBuyer = escrowOrder?.get("user_role") == "buyer" || (escrowOrder?.get("buyer_id")?.toString() == currentUserId)
                     val escrowAmount = (escrowOrder?.get("amount") as? Number)?.toInt() ?: (currentListing?.price?.toInt() ?: 0)
@@ -346,11 +342,11 @@ fun ListingDetailScreen(
                                 onClick = { onContact(listingId) },
                                 modifier = Modifier.weight(1.4f).height(50.dp),
                                 shape = RoundedCornerShape(25.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = ActivateGreen)
+                                colors = ButtonDefaults.buttonColors(containerColor = com.saferesale.app.ui.theme.BrandLime, contentColor = TerritoryAccent)
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text("Chat with Seller", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                                Text("Chat with seller", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
                             }
                         }
                     }
@@ -368,7 +364,7 @@ fun ListingDetailScreen(
                 Modifier.fillMaxSize().padding(padding),
                 contentAlignment = Alignment.Center,
             ) {
-                ErrorBox(s.message) { }
+                ErrorBox(s.message) { retry++ }
             }
 
             is ApiState.Success -> {
@@ -377,7 +373,7 @@ fun ListingDetailScreen(
                 val scoresData = (scoresState as? ApiState.Success)?.data
                 val riskScore = scoresData?.risk?.adjusted_score
                 val (trustScoreNr, trustLabel) = trustVerdict(listing)
-                            val band = scoreToBand(riskScore) ?: riskBandOf(listing)
+                val band = scoreToBand(riskScore) ?: riskBandOf(listing)
                 val diagnosticScore = scoresData?.diagnostic_score
                 val decisionStatus = scoresData?.decision?.get("status")?.toString()
                 val conditionLabel = scoresData?.condition?.get("label")?.toString()
@@ -392,184 +388,146 @@ fun ListingDetailScreen(
                         .fillMaxSize()
                         .padding(padding)
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
                     PhotoPagerCard(
-                        keys = (imageKeysState as? ApiState.Success)?.data.orEmpty().map { it.stored_key }.filterNotNull(),
+                        keys = (imageKeysState as? ApiState.Success)?.data.orEmpty().mapNotNull { it.stored_key },
+                        onBack = onBack,
+                        onReport = { onReport(listingId) }
                     )
-
-                    Spacer(Modifier.height(12.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            formatPrice(listing.price),
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = TerritoryAccent,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Column(horizontalAlignment = Alignment.End) {
-                            if (verifiedListing(listing) && decisionStatus == "approved") {
-                                VerifiedPill()
-                            }
+                    Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(formatCategory(listing.category).uppercase(), style = MaterialTheme.typography.labelMedium,
+                                letterSpacing = 1.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.weight(1f))
+                            Text(timeAgo(listing.created_at).ifBlank { formatDate(listing.created_at) },
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                    }
-
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        listing.title,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.Black,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-
-                    Spacer(Modifier.height(6.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            listOfNotNull(formatCategory(listing.category), formatCondition(listing.seller_condition)).joinToString("  /  "),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
+                        Text(listing.title, Modifier.padding(vertical = 4.dp), style = MaterialTheme.typography.headlineMedium)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(formatPrice(listing.price), style = MaterialTheme.typography.headlineSmall,
+                                modifier = Modifier.weight(1f))
+                            if (verifiedListing(listing) && decisionStatus == "approved") VerifiedPill()
+                        }
+                        listing.notes?.takeIf { it.isNotBlank() }?.let {
+                            Spacer(Modifier.height(12.dp))
+                            ExpandableDescription(text = it)
+                        }
+                        Spacer(Modifier.height(16.dp))
+                        ScoresCard(
+                            trustScore = trustScoreNr,
+                            trustLabel = trustLabel,
+                            riskScore = riskScore,
+                            riskBand = band,
+                            diagnosticScore = diagnosticScore,
+                            conditionLabel = conditionLabel,
+                            decisionStatus = decisionStatus,
                         )
-                        Text(
-                            formatDate(listing.created_at),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
 
-                    Spacer(Modifier.height(12.dp))
-                    ScoresCard(
-                        trustScore = trustScoreNr,
-                        trustLabel = trustLabel,
-                        riskScore = riskScore,
-                        riskBand = band,
-                        diagnosticScore = diagnosticScore,
-                        conditionLabel = conditionLabel,
-                        decisionStatus = decisionStatus,
-                    )
+                        val decisionMap = scoresData?.decision
+                        val reviewReasons = (decisionMap?.get("review_reasons") as? List<*>)?.mapNotNull { it?.toString() }
+                            ?: listing.review_reasons.orEmpty()
+                        val actionableTips = (decisionMap?.get("actionable_tips") as? List<*>)?.mapNotNull { it?.toString() }
+                            ?: listing.actionable_tips.orEmpty()
+                        val hasMismatch = reviewReasons.any { it.contains("Device mismatch", ignoreCase = true) } ||
+                            decisionMap?.get("reason_code") == "REVIEW_DEVICE_MISMATCH"
 
-                    val decisionMap = scoresData?.decision
-                    val reviewReasons = (decisionMap?.get("review_reasons") as? List<*>)?.mapNotNull { it?.toString() }
-                        ?: listing.review_reasons.orEmpty()
-                    val actionableTips = (decisionMap?.get("actionable_tips") as? List<*>)?.mapNotNull { it?.toString() }
-                        ?: listing.actionable_tips.orEmpty()
-                    val hasMismatch = reviewReasons.any { it.contains("Device mismatch", ignoreCase = true) } ||
-                        decisionMap?.get("reason_code") == "REVIEW_DEVICE_MISMATCH"
+                        if (listing.status == "review" || (decisionStatus == "review" && !verifiedListing(listing))) {
+                            Spacer(Modifier.height(14.dp))
+                            ListingReviewStatusCard(
+                                isOwnListing = isOwnListing,
+                                reviewReasons = reviewReasons,
+                                actionableTips = actionableTips,
+                                hasMismatch = hasMismatch,
+                            )
+                        }
 
-                    if (listing.status == "review" || (decisionStatus == "review" && !verifiedListing(listing))) {
                         Spacer(Modifier.height(14.dp))
-                        ListingReviewStatusCard(
-                            isOwnListing = isOwnListing,
-                            reviewReasons = reviewReasons,
-                            actionableTips = actionableTips,
-                            hasMismatch = hasMismatch,
-                        )
-                    }
+                        if (decisionStatus !in unavailableDecisions) {
+                            InspectionStatusCard(token, listingId, category = listing.category, onTrack = { onBookInspection(listingId) })
+                        }
 
-                    Spacer(Modifier.height(14.dp))
-                    if (decisionStatus !in unavailableDecisions) {
-                        InspectionStatusCard(token, listingId, category = listing.category, onTrack = { onBookInspection(listingId) })
-                    }
+                        AiAnalysisCard(listing.ml_models)
+                        var showChecks by remember(listingId) { mutableStateOf(false) }
+                        TextButton(onClick = { showChecks = !showChecks }) {
+                            Text(if (showChecks) "Hide category checks" else "What do we check?")
+                            Icon(if (showChecks) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null)
+                        }
+                        if (showChecks) DefectsForCategoryCard(category = listing.category)
 
-                    Spacer(Modifier.height(14.dp))
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                    Spacer(Modifier.height(14.dp))
-                    Text(
-                        "Details",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    ExpandableDescription(
-                        text = listing.notes
-                            ?: "The seller has not added a description.",
-                    )
-
-                    Spacer(Modifier.height(14.dp))
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                    Spacer(Modifier.height(14.dp))
-                    DefectsForCategoryCard(category = listing.category)
-
-                    Spacer(Modifier.height(14.dp))
-                    AiAnalysisCard(listing.ml_models)
-
-                    Spacer(Modifier.height(18.dp))
-                    Text(
-                        "Specifications",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    SpecRows(
-                        rows = listOfNotNull(
-                            "Brand" to listing.brand,
-                            "Model" to listing.model,
-                            "Storage" to listing.storage,
-                            "Battery health" to listing.battery_health,
-                            "Year" to listing.year?.toString(),
-                            "Odometer" to listing.odometer?.let { "$it km" },
-                            "Condition" to formatCondition(listing.seller_condition),
-                        )
-                    )
-
-                    if (listing.category in listOf("car", "bike", "vehicle")) {
-                        Spacer(Modifier.height(14.dp))
-                        RtoDetailsCard(listing = listing, onBookInspection = onBookInspection)
-                    }
-
-                    Spacer(Modifier.height(14.dp))
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                    val hasPin = listing.latitude != null && listing.longitude != null
-                    if (hasPin || !listing.address.isNullOrBlank()) {
-                        Spacer(Modifier.height(14.dp))
+                        Spacer(Modifier.height(18.dp))
                         Text(
-                            "Location",
+                            "Specifications",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                         )
                         Spacer(Modifier.height(8.dp))
-                        if (hasPin) OSMMapPicker(
-                            initialLat = listing.latitude!!,
-                            initialLng = listing.longitude!!,
-                            onLocationChange = { _, _ -> },
-                            modifier = Modifier.fillMaxWidth().height(140.dp),
-                            readOnly = true,
+                        SpecRows(
+                            rows = listOfNotNull(
+                                "Brand" to listing.brand,
+                                "Model" to listing.model,
+                                "Storage" to listing.storage,
+                                "Battery health" to listing.battery_health,
+                                "Year" to listing.year?.toString(),
+                                "Odometer" to listing.odometer?.let { "$it km" },
+                                "Condition" to formatCondition(listing.seller_condition),
+                            )
                         )
-                        if (!listing.address.isNullOrBlank()) {
-                            Spacer(Modifier.height(6.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    Icons.Default.LocationOn,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    listing.address,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+
+                        if (listing.category in listOf("car", "bike", "vehicle")) {
+                            Spacer(Modifier.height(14.dp))
+                            RtoDetailsCard(listing = listing, onBookInspection = onBookInspection)
+                        }
+
+                        Spacer(Modifier.height(14.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        val hasPin = listing.latitude != null && listing.longitude != null
+                        if (hasPin || !listing.address.isNullOrBlank()) {
+                            Spacer(Modifier.height(14.dp))
+                            Text(
+                                "Location",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            if (hasPin) OSMMapPicker(
+                                initialLat = listing.latitude!!,
+                                initialLng = listing.longitude!!,
+                                onLocationChange = { _, _ -> },
+                                modifier = Modifier.fillMaxWidth().height(140.dp),
+                                readOnly = true,
+                            )
+                            if (!listing.address.isNullOrBlank()) {
+                                Spacer(Modifier.height(6.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        Icons.Default.LocationOn,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        listing.address,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
+
+                        Spacer(Modifier.height(14.dp))
+                        SubmissionStatusBlock(listing)
+
+                        Spacer(Modifier.height(14.dp))
+
+
+                        Spacer(Modifier.height(14.dp))
+                        ReportAdBlock(onReport = { onReport(listingId) })
+
                     }
-
-                    Spacer(Modifier.height(14.dp))
-                    SubmissionStatusBlock(listing)
-
-                    Spacer(Modifier.height(14.dp))
-
-
-                    Spacer(Modifier.height(14.dp))
-                    ReportAdBlock(onReport = { onReport(listingId) })
-
                     Spacer(Modifier.height(16.dp))
                 }
             }
@@ -822,23 +780,15 @@ fun ListingDetailScreen(
 }
 
 @Composable
-private fun PhotoPagerCard(keys: List<String>) {
+private fun PhotoPagerCard(keys: List<String>, onBack: () -> Unit, onReport: () -> Unit) {
+    val scope = rememberCoroutineScope()
     val full = keys.map { "${ApiClient.baseUrl}/uploads/$it" }
     val pagerState = rememberPagerState(pageCount = { if (full.isEmpty()) 1 else full.size })
     var fullscreenIndex by remember { mutableStateOf<Int?>(null) }
 
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = BorderStroke(1.dp, Color(0x21000000)),
-    ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(320.dp)
-                .clip(RoundedCornerShape(17.dp))
-                .background(Color(0xFF061418)),
-        ) {
+    Column {
+        Box(Modifier.fillMaxWidth().aspectRatio(1.1f)
+            .clip(RoundedCornerShape(bottomStart = 30.dp, bottomEnd = 30.dp)).background(BrandInk)) {
             if (full.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Icon(
@@ -863,70 +813,33 @@ private fun PhotoPagerCard(keys: List<String>) {
                         AsyncImage(
                             model = full[page],
                             contentDescription = "Listing photo ${page + 1}",
-                            contentScale = ContentScale.Fit,
+                            contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
                 }
 
-                // Tap to Zoom / View Full hint button on top right
-                Surface(
-                    onClick = { fullscreenIndex = pagerState.currentPage },
-                    color = Color.Black.copy(alpha = 0.65f),
-                    shape = RoundedCornerShape(20.dp),
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(12.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            Icons.Default.ZoomIn,
-                            contentDescription = "Zoom photo",
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            "Tap to Zoom",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White,
-                        )
-                    }
+            }
+            Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                IconButton(onClick = onBack, modifier = Modifier.background(BrandInk.copy(.76f), CircleShape)) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White)
+                }
+                IconButton(onClick = onReport, modifier = Modifier.background(BrandInk.copy(.76f), CircleShape)) {
+                    Icon(Icons.Default.Flag, "Report listing", tint = Color.White)
                 }
             }
-
-            // Image counter & dots
-            if (full.size > 1) {
-                // Bottom center pagination dots
-                Row(
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    repeat(full.size) { i ->
-                        Box(
-                            Modifier
-                                .size(if (pagerState.currentPage == i) 8.dp else 6.dp)
-                                .background(
-                                    if (pagerState.currentPage == i) TerritoryAccent else Color.White.copy(alpha = 0.6f),
-                                    CircleShape,
-                                )
-                        )
-                    }
+            if (full.isNotEmpty()) {
+                IconButton(onClick = { fullscreenIndex = pagerState.currentPage },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp).background(BrandInk.copy(.76f), CircleShape)) {
+                    Icon(Icons.Default.ZoomIn, "View full image", tint = Color.White)
                 }
-
                 // Image index badge (e.g. 1 / 4)
                 Surface(
                     color = Color.Black.copy(alpha = 0.6f),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(start = 12.dp, bottom = 10.dp),
+                        .padding(start = 18.dp, bottom = 18.dp),
                 ) {
                     Text(
                         "${pagerState.currentPage + 1} / ${full.size}",
@@ -934,6 +847,22 @@ private fun PhotoPagerCard(keys: List<String>) {
                         color = Color.White,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     )
+                }
+            }
+        }
+        if (full.size > 1) {
+            val thumbs = androidx.compose.foundation.lazy.rememberLazyListState()
+            LaunchedEffect(pagerState.currentPage) { thumbs.animateScrollToItem((pagerState.currentPage - 2).coerceAtLeast(0)) }
+            LazyRow(state = thumbs, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp)) {
+                itemsIndexed(full) { index, url ->
+                    val selected = pagerState.currentPage == index
+                    val shape = RoundedCornerShape(15.dp)
+                    AsyncImage(model = url, contentDescription = "Show image ${index + 1}",
+                        contentScale = ContentScale.Crop, modifier = Modifier.size(58.dp)
+                            .border(3.dp, if (selected) BrandLime else Color.Transparent, shape)
+                            .padding(3.dp).clip(RoundedCornerShape(12.dp))
+                            .clickable { scope.launch { pagerState.animateScrollToPage(index) } })
                 }
             }
         }
@@ -1139,78 +1068,15 @@ private fun ScoresCard(
     conditionLabel: String?,
     decisionStatus: String?,
 ) {
-    val pills = mutableListOf<Pair<String, Color>>()
-    if (trustScore != null) {
-        val tLabel = trustLabel?.let { " · $it" } ?: ""
-        pills.add("Trust $trustScore/100$tLabel" to trustTint(trustScore))
-    }
-    if (riskScore != null && riskBand != null) {
-        pills.add("Risk ${riskScore.roundToInt()}/100 · ${riskLabel(riskBand)}" to riskColor(riskBand))
-    }
-    if (diagnosticScore != null) {
-        pills.add("Diagnostics $diagnosticScore/100" to ActivateGreen)
-    }
-    val cond = conditionLabel?.takeIf { it.isNotBlank() }
-    if (cond != null) {
-        pills.add("Condition $cond" to conditionTint(cond))
-    }
-    decisionInfo(decisionStatus)?.let { (label, color) ->
-        pills.add(label to color)
-    }
-    if (pills.isEmpty()) return
-
-    val allGood = (trustScore ?: 0) >= 70 &&
-        (riskScore ?: Double.MAX_VALUE) < 30 &&
-        decisionStatus == "approved"
-
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = Color.White,
-        border = BorderStroke(1.dp, Color(0x21000000)),
-    ) {
-        Column(Modifier.fillMaxWidth().padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Default.Shield,
-                    contentDescription = null,
-                    tint = TerritoryAccent,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    "Score report",
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f),
-                )
-                if (allGood) {
-                    Surface(color = TerritoryAccent.copy(alpha = 0.12f), shape = RoundedCornerShape(5.dp)) {
-                        Text(
-                            "LOW RISK",
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TerritoryAccent,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            pills.chunked(2).forEach { rowPills ->
-                Row(Modifier.padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    rowPills.forEach { pill ->
-                        ScorePill(pill.first, pill.second)
-                    }
-                }
-            }
-            Spacer(Modifier.height(2.dp))
-            Text(
-                "Review the photo checks below before arranging a meetup.",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
+    val details = listOfNotNull(
+        riskScore?.let { "Risk ${it.roundToInt()}/100" + (riskBand?.let { band -> " · ${riskLabel(band)}" } ?: "") },
+        diagnosticScore?.let { "Diagnostics $it/100" },
+        conditionLabel?.takeIf { it.isNotBlank() }?.let { "Condition · $it" },
+        decisionInfo(decisionStatus)?.first
+    )
+    if (trustScore == null && details.isEmpty()) return
+    com.saferesale.app.ui.components.ScorePanel(trustScore, "Trust score",
+        trustLabel ?: "Score report", details.joinToString("\n"))
 }
 
 @Composable
@@ -1377,11 +1243,12 @@ private fun ExpandableDescription(text: String) {
 
 @Composable
 private fun AiAnalysisCard(models: MlModelsReport?) {
+    var expanded by remember(models) { mutableStateOf(false) }
     val items = models?.list.orEmpty()
     if (items.isEmpty()) return
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = Color.White,
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, Color(0x21000000)),
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
@@ -1389,13 +1256,16 @@ private fun AiAnalysisCard(models: MlModelsReport?) {
                 Icon(Icons.Default.Science, contentDescription = null, tint = TerritoryAccent, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("AI Analysis", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
-                    Text("What SafeResale's 4 ML models found", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Photo analysis", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
+                    Text("${items.size} checks", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                TextButton(onClick = { expanded = !expanded }) {
+                    Text(if (expanded) "Show less" else "Details")
                 }
             }
             Spacer(Modifier.height(10.dp))
             items.forEach { model ->
-                AiModelRow(model)
+                AiModelRow(model, expanded)
                 if (model != items.last()) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                     Spacer(Modifier.height(10.dp))
@@ -1405,12 +1275,13 @@ private fun AiAnalysisCard(models: MlModelsReport?) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AiModelRow(model: MlModelVerdict) {
+private fun AiModelRow(model: MlModelVerdict, expanded: Boolean) {
     val tintColor = if (model.ok) ActivateGreen else MaterialTheme.colorScheme.error
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Surface(color = tintColor.copy(alpha = 0.12f), shape = RoundedCornerShape(4.dp)) {
+            if (expanded) Surface(color = tintColor.copy(alpha = 0.12f), shape = RoundedCornerShape(4.dp)) {
                 Text(
                     model.id.uppercase(),
                     modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
@@ -1419,10 +1290,10 @@ private fun AiModelRow(model: MlModelVerdict) {
                     color = tintColor,
                 )
             }
-            Spacer(Modifier.width(8.dp))
+            if (expanded) Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
                 Text(model.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
-                Text(
+                if (expanded || model.simulated) Text(
                     model.model + if (model.simulated) " (simulated)" else "",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1431,9 +1302,9 @@ private fun AiModelRow(model: MlModelVerdict) {
         }
         Spacer(Modifier.height(6.dp))
         Text(model.verdict, style = MaterialTheme.typography.bodySmall)
-        if (model.items.isNotEmpty()) {
+        if (expanded && model.items.isNotEmpty()) {
             Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 model.items.forEach { item ->
                     Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(6.dp)) {
                         Text(
@@ -1489,7 +1360,7 @@ private fun DefectsForCategoryCard(category: String?) {
                 }
             }
             Spacer(Modifier.height(6.dp))
-            Text("Listing damage in the score report is filtered to these types — other categories' defects show as “other category” in admin.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("See Photo analysis for the results.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

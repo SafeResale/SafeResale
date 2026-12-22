@@ -42,13 +42,13 @@ fun ListingCard(
         onClick = onClick,
         modifier = modifier,
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     ) {
-        Column(Modifier.padding(1.dp)) {
+        Column(Modifier.padding(5.dp)) {
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .aspectRatio(0.91f)
+                    .aspectRatio(0.95f)
                     .clip(RoundedCornerShape(20.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
             ) {
@@ -71,11 +71,11 @@ fun ListingCard(
                 TrustBadge(
                     listing,
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
+                        .align(Alignment.TopStart)
                         .padding(8.dp),
                 )
             }
-            Column(Modifier.padding(start = 3.dp, end = 3.dp, top = 9.dp, bottom = 6.dp)) {
+            Column(Modifier.padding(start = 6.dp, end = 6.dp, top = 9.dp, bottom = 6.dp)) {
                 Text(
                     formatPrice(listing.price),
                     style = MaterialTheme.typography.titleLarge,
@@ -123,7 +123,7 @@ fun ListingHorizontalCard(
         onClick = onClick,
         modifier = modifier,
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, ItemBorder),
         elevation = CardDefaults.cardElevation(0.dp),
     ) {
@@ -154,7 +154,7 @@ fun ListingHorizontalCard(
                 TrustBadge(
                     listing,
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
+                        .align(Alignment.TopStart)
                         .padding(6.dp),
                 )
             }

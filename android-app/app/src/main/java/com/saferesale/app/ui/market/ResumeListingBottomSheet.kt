@@ -46,7 +46,7 @@ fun ResumeListingBottomSheet(
                 .padding(bottom = 32.dp),
         ) {
             Text(
-                "Resume Listing & Verification",
+                "Manage listing",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
             )
@@ -66,14 +66,14 @@ fun ResumeListingBottomSheet(
                 val hasDiag = listing.diagnostic_score != null
                 ResumeStepItem(
                     icon = Icons.Default.Devices,
-                    title = if (hasDiag) "Run Diagnosis Again" else "Run Device Diagnosis",
+                    title = if (hasDiag) "Test again" else "Test device",
                     subtitle = if (hasDiag) {
                         "Diagnostic score: ${listing.diagnostic_score}/100. Tap to re-test hardware."
                     } else {
-                        "Required for ${listing.category}. Generate pairing token or laptop link."
+                        "Add hardware results to your listing."
                     },
-                    statusBadge = if (hasDiag) "Tested (${listing.diagnostic_score}/100)" else "Pending",
-                    badgeColor = if (hasDiag) Color(0xFF16A34A) else Color(0xFFCA8A04),
+                    statusBadge = if (hasDiag) "Tested (${listing.diagnostic_score}/100)" else "Optional",
+                    badgeColor = if (hasDiag) Color(0xFF16A34A) else com.saferesale.app.ui.theme.TerritoryAccent,
                     onClick = {
                         onDismiss()
                         onResumeStep("diagnose")
@@ -85,8 +85,8 @@ fun ResumeListingBottomSheet(
             // Step 2: Photo Angles & Verification
             ResumeStepItem(
                 icon = Icons.Default.CameraAlt,
-                title = "Photo Verification",
-                subtitle = "Take or review the required angles to ensure AI verification passes.",
+                title = "Review photos",
+                subtitle = "Add missing views or retake a photo.",
                 statusBadge = "Angles",
                 badgeColor = MaterialTheme.colorScheme.primary,
                 onClick = {
@@ -100,9 +100,9 @@ fun ResumeListingBottomSheet(
             // Step 3: Recalculate Score & Resubmit
             ResumeStepItem(
                 icon = Icons.Default.CheckCircle,
-                title = "Resubmit for AI Verification",
-                subtitle = "Run vision models, compute multi-layer risk, and update trust score.",
-                statusBadge = "Score & Submit",
+                title = "Update score",
+                subtitle = "Check your photos and recalculate trust.",
+                statusBadge = "Verify",
                 badgeColor = MaterialTheme.colorScheme.secondary,
                 onClick = {
                     onDismiss()

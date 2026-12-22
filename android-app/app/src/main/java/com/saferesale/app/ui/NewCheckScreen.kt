@@ -410,34 +410,34 @@ fun NewCheckScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = TerritoryAccent)
+                        shape = RoundedCornerShape(18.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = BrandLime, contentColor = BrandInk)
                     ) {
                         if (busy) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(20.dp),
                                 strokeWidth = 2.dp,
-                                color = Color.White
+                                color = LocalContentColor.current
                             )
                             Spacer(Modifier.width(10.dp))
                             Text(
                                 "Creating listing...",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color.White
+                                color = LocalContentColor.current
                             )
                         } else {
                             Text(
                                 "Continue to photos",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color.White
+                                color = LocalContentColor.current
                             )
                             Spacer(Modifier.width(8.dp))
                             Icon(
                                 Icons.AutoMirrored.Filled.ArrowForward,
                                 contentDescription = null,
-                                tint = Color.White,
+                                tint = LocalContentColor.current,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -454,20 +454,10 @@ fun NewCheckScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Details", "Photos", "Verification").forEachIndexed { index, label ->
-                    Column(Modifier.weight(1f)) {
-                        Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(4.dp))
-                            .background(if (index == 0) BrandLime else MaterialTheme.colorScheme.outlineVariant))
-                        Text(label, Modifier.padding(top = 7.dp), style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (index == 0) FontWeight.Bold else FontWeight.Medium,
-                            color = if (index == 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
+            com.saferesale.app.ui.components.Steps(0)
 
             Card(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
                 modifier = Modifier.fillMaxWidth()
@@ -482,14 +472,14 @@ fun NewCheckScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            "Select Category",
+                            "What are you selling?",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Choose the type of item you want to sell",
+                        "Swipe to find your category",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -508,9 +498,9 @@ fun NewCheckScreen(
                             Column(
                                 modifier = Modifier
                                     .width(84.dp)
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .clip(RoundedCornerShape(18.dp))
                                     .background(bg)
-                                    .border(BorderStroke(1.5.dp, border), RoundedCornerShape(14.dp))
+                                    .border(BorderStroke(1.5.dp, border), RoundedCornerShape(18.dp))
                                     .clickable(enabled = !busy) {
                                         if (category != c) {
                                             category = c
@@ -552,7 +542,7 @@ fun NewCheckScreen(
 
             // ── Basic Details Card ──────────────────────────────────────────────────
             Card(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
                 modifier = Modifier.fillMaxWidth()
@@ -611,7 +601,7 @@ fun NewCheckScreen(
 
                                     if (rcAnalysis != null) {
                                         Surface(
-                                            shape = RoundedCornerShape(12.dp),
+                                            shape = RoundedCornerShape(16.dp),
                                             color = Color(0xFF10B981).copy(alpha = 0.15f),
                                             border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.4f))
                                         ) {
@@ -677,13 +667,13 @@ fun NewCheckScreen(
                                             }
                                         },
                                         modifier = Modifier.weight(1f),
-                                        shape = RoundedCornerShape(12.dp)
+                                        shape = RoundedCornerShape(16.dp)
                                     )
 
                                     Button(
                                         onClick = { lookupVehicleRc(registrationNo) },
                                         enabled = !rcLoading && registrationNo.trim().length >= 5,
-                                        shape = RoundedCornerShape(12.dp),
+                                        shape = RoundedCornerShape(16.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = TerritoryAccent),
                                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp)
                                     ) {
@@ -747,7 +737,7 @@ fun NewCheckScreen(
                                     val overallSummary = rcAnalysis?.get("overall_summary") as? String
 
                                     Surface(
-                                        shape = RoundedCornerShape(12.dp),
+                                        shape = RoundedCornerShape(16.dp),
                                         color = MaterialTheme.colorScheme.surface,
                                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                                         modifier = Modifier.fillMaxWidth()
@@ -885,23 +875,43 @@ fun NewCheckScreen(
 
                     // Title
                     OutlinedTextField(
+                        keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Next),
                         value = title,
                         onValueChange = { title = it },
                         label = { Text("Listing title *") },
-                        placeholder = { Text("e.g. iPhone 14 Pro 128GB Deep Purple") },
+                        placeholder = { Text("Include the brand and model") },
                         singleLine = true,
                         leadingIcon = {
                             Icon(Icons.Filled.Sell, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(16.dp)
+                    )
+
+                    OutlinedTextField(
+                        value = price,
+                        onValueChange = { price = it.filter { c -> c.isDigit() || c == '.' } },
+                        label = { Text("Price *") },
+                        placeholder = { Text("0") },
+                        singleLine = true,
+                        prefix = {
+                            Text(
+                                "₹ ",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = TerritoryAccent
+                            )
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp)
                     )
 
                     // Quick Brand Recommendation Chips for Selected Category
                     if (topBrandsForCategory.isNotEmpty()) {
                         Column {
                             Text(
-                                "Popular Brands in ${formatCategory(category)}",
+                                "Popular brands",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -947,7 +957,7 @@ fun NewCheckScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { showBrandBottomSheet = true },
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(16.dp)
                     )
 
                     // Model with Searchable Catalog BottomSheet (Full Width)
@@ -965,28 +975,9 @@ fun NewCheckScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { showModelBottomSheet = true },
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(16.dp)
                     )
 
-                    // Selling Price (Full Width, positioned after Brand and Model)
-                    OutlinedTextField(
-                        value = price,
-                        onValueChange = { price = it.filter { c -> c.isDigit() || c == '.' } },
-                        label = { Text("Selling Price *") },
-                        placeholder = { Text("0") },
-                        singleLine = true,
-                        prefix = {
-                            Text(
-                                "₹ ",
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = TerritoryAccent
-                            )
-                        },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    )
 
                     // Verified Catalog Badge Card
                     if (selectedItemDetails != null) {
@@ -996,7 +987,7 @@ fun NewCheckScreen(
                         val specs = selectedItemDetails!!["specs"] as? Map<*, *>
 
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
                             modifier = Modifier.fillMaxWidth()
@@ -1025,7 +1016,7 @@ fun NewCheckScreen(
                     // Condition Selector
                     Column {
                         Text(
-                            "Physical Condition",
+                            "Item condition",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -1045,9 +1036,9 @@ fun NewCheckScreen(
                                 Surface(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(RoundedCornerShape(16.dp))
                                         .clickable { condition = key },
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(16.dp),
                                     color = if (selected) TerritoryAccent.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
                                     border = BorderStroke(
                                         if (selected) 2.dp else 1.dp,
@@ -1117,7 +1108,7 @@ fun NewCheckScreen(
                                 placeholder = { Text("e.g. 256 GB") },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp)
+                                shape = RoundedCornerShape(16.dp)
                             )
                         }
                     }
@@ -1126,19 +1117,19 @@ fun NewCheckScreen(
                     OutlinedTextField(
                         value = notes,
                         onValueChange = { notes = it },
-                        label = { Text("Description & Notes") },
+                        label = { Text("Description (optional)") },
                         placeholder = { Text("Mention accessories included, bill, box, battery health, any cosmetic wear...") },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(100.dp),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(16.dp)
                     )
                 }
             }
 
-            // ── Pickup Location Card ────────────────────────────────────────────────
+            // ── Pickup location Card ────────────────────────────────────────────────
             Card(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
                 modifier = Modifier.fillMaxWidth()
@@ -1156,7 +1147,7 @@ fun NewCheckScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            "Pickup Location",
+                            "Pickup location",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -1171,8 +1162,8 @@ fun NewCheckScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(210.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(18.dp))
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
                     ) {
                         OSMMapPicker(
                             initialLat = lat,
@@ -1200,7 +1191,7 @@ fun NewCheckScreen(
                             geocoding = false
                             address = it
                         },
-                        label = { Text(if (geocoding) "Detecting address..." else "Pickup Address") },
+                        label = { Text(if (geocoding) "Detecting address..." else "Pickup address") },
                         placeholder = { Text("e.g. Indiranagar, Bengaluru") },
                         leadingIcon = {
                             if (geocoding) {
@@ -1219,7 +1210,7 @@ fun NewCheckScreen(
                         },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(16.dp)
                     )
                 }
             }
@@ -1285,7 +1276,7 @@ fun NewCheckScreen(
                         }
                     },
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -1481,7 +1472,7 @@ fun NewCheckScreen(
                         }
                     },
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -1555,7 +1546,7 @@ fun NewCheckScreen(
                         val isSel = model.equals(mName, ignoreCase = true)
 
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(16.dp),
                             color = if (isSel) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
                             border = BorderStroke(1.dp, if (isSel) TerritoryAccent else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
                             modifier = Modifier

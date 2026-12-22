@@ -60,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.saferesale.app.R
+import com.saferesale.app.ui.components.*
 import com.saferesale.app.data.marketplace.MarketplaceRepository
 import com.saferesale.app.domain.model.MarketCategory
 import com.saferesale.app.ui.theme.ActivateGreen
@@ -181,6 +182,19 @@ fun HomeScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
+                if (selectedCategoryFilter == null) item(span = { GridItemSpan(2) }) {
+                    InkPanel(Modifier.clickable { actions.onSell() }) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Ready for a new owner?", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                                Spacer(Modifier.height(10.dp))
+                                Text("List an item  ↗", style = MaterialTheme.typography.labelLarge, color = BrandLime)
+                            }
+                            GearArt(Modifier.fillMaxWidth(.45f).height(110.dp))
+                        }
+                    }
+                }
                 // Section Title
                 item(span = { GridItemSpan(2) }) {
                     Row(
@@ -248,17 +262,15 @@ fun HomeScreen(
 @Composable
 private fun HomeHeader(onSell: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(BrandLime),
-            contentAlignment = Alignment.Center) {
-            Icon(Icons.Default.ShoppingBag, null, Modifier.size(23.dp), tint = BrandInk)
-        }
+        androidx.compose.foundation.Image(painterResource(R.mipmap.ic_launcher_round), null,
+            Modifier.size(48.dp).clip(RoundedCornerShape(50)))
         Spacer(Modifier.width(8.dp))
         Text("SafeResale", style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.ExtraBold, letterSpacing = (-1.3).sp)
         Spacer(Modifier.weight(1f))
-        Surface(onClick = onSell, shape = RoundedCornerShape(50), color = BrandInk,
-            contentColor = BrandLime) {
-            Text("+  Sell", modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+        Surface(onClick = onSell, shape = RoundedCornerShape(50), color = BrandLime,
+            contentColor = BrandInk) {
+            Text("+  Sell", modifier = Modifier.padding(horizontal = 18.dp, vertical = 13.dp),
                 style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold)
         }
     }
@@ -335,35 +347,15 @@ private fun CategoryChipItem(
     isSelected: Boolean,
     onClick: () -> Unit
 ) {
-    val bg = if (isSelected) BrandInk else MaterialTheme.colorScheme.surface
-    val contentColor = if (isSelected) BrandLime else MaterialTheme.colorScheme.onSurface
-    val border = if (isSelected) BrandInk else MaterialTheme.colorScheme.outlineVariant
-
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = bg,
-        border = BorderStroke(1.dp, border),
-        modifier = Modifier.clickable(onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                icon,
-                contentDescription = label,
-                tint = contentColor,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-            )
+    Column(Modifier.clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick)
+        .defaultMinSize(minWidth = 62.dp).padding(horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(50.dp).clip(RoundedCornerShape(18.dp))
+            .background(if (isSelected) BrandInk else MaterialTheme.colorScheme.surfaceVariant),
+            contentAlignment = Alignment.Center) {
+            Icon(icon, null, Modifier.size(24.dp), tint = if (isSelected) BrandLime else MaterialTheme.colorScheme.onSurface)
         }
+        Text(label, Modifier.padding(top = 5.dp), style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium)
     }
 }
 

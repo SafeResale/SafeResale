@@ -310,7 +310,7 @@ fun DiagnosisPairScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("SafeResale Diagnosis App") },
+                title = { Text("Device check") },
                 navigationIcon = {
                     IconButton(onClick = onBack) { Text("\u2190") }
                 }
@@ -328,25 +328,18 @@ fun DiagnosisPairScreen(
         ) {
             when (stage) {
                 "input" -> {
-                    Spacer(Modifier.height(30.dp))
-                    Text(
-                        "Device Pairing",
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "Enter the 16-character pairing token displayed on the listing device to begin diagnostics on this device.",
-                        textAlign = TextAlign.Center,
-                        fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    com.saferesale.app.ui.components.InkPanel {
+                        Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("PAIRING", style = MaterialTheme.typography.labelLarge, color = com.saferesale.app.ui.theme.BrandLime)
+                            Text("Connect this device", style = MaterialTheme.typography.headlineSmall, color = Color.White)
+                            Text("Use the pairing code from your listing to link these test results.", color = Color.White)
+                        }
+                    }
                     Spacer(Modifier.height(28.dp))
                     OutlinedTextField(
                         value = tokenInput,
                         onValueChange = { tokenInput = it },
-                        label = { Text("Pairing Token") },
+                        label = { Text("Pairing code") },
                         placeholder = { Text("e.g. 7qX_a92Bz...") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
@@ -360,9 +353,9 @@ fun DiagnosisPairScreen(
                     Button(
                         onClick = { startPairing() },
                         modifier = Modifier.fillMaxWidth().height(52.dp),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(18.dp)
                     ) {
-                        Text("Connect & Start Diagnosis", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text("Connect and test", fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -418,24 +411,24 @@ fun DiagnosisPairScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 val suiteDeviceName = DeviceNameResolver.resolveMarketName(context)
                                 Text(
-                                    suiteDeviceName.uppercase(),
+                                    suiteDeviceName,
                                     fontSize = 16.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
                                 Text(
-                                    "Android ${Build.VERSION.RELEASE} • Paired with Listing",
+                                    "Android ${Build.VERSION.RELEASE}",
                                     fontSize = 12.sp,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
                                 )
                             }
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = Color(0xFF22C55E).copy(alpha = 0.2f)
+                                shape = RoundedCornerShape(18.dp),
+                                color = com.saferesale.app.ui.theme.ActivateGreen.copy(alpha = 0.2f)
                             ) {
                                 Text(
                                     "Paired",
-                                    color = Color(0xFF16A34A),
+                                    color = com.saferesale.app.ui.theme.ActivateGreen,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -462,7 +455,7 @@ fun DiagnosisPairScreen(
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             colors = CardDefaults.cardColors(containerColor = Color(0xFFFEF3C7)),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(18.dp)
                         ) {
                             Column(modifier = Modifier.padding(14.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -524,18 +517,18 @@ fun DiagnosisPairScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB))
+                        shape = RoundedCornerShape(18.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = com.saferesale.app.ui.theme.BrandInk, contentColor = com.saferesale.app.ui.theme.BrandLime)
                     ) {
                         Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Start Full Diagnostic Walkthrough", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text("Start guided tests", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     }
 
                     Spacer(Modifier.height(20.dp))
 
                     Text(
-                        "HARDWARE DIAGNOSTIC MODULES",
+                        "INDIVIDUAL TESTS",
                         modifier = Modifier.fillMaxWidth(),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
@@ -640,11 +633,11 @@ fun DiagnosisPairScreen(
                             }
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = Color(0xFF22C55E).copy(alpha = 0.15f)
+                                color = com.saferesale.app.ui.theme.ActivateGreen.copy(alpha = 0.15f)
                             ) {
                                 Text(
                                     "Ready",
-                                    color = Color(0xFF16A34A),
+                                    color = com.saferesale.app.ui.theme.ActivateGreen,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -661,46 +654,26 @@ fun DiagnosisPairScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF22C55E))
+                        shape = RoundedCornerShape(18.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = com.saferesale.app.ui.theme.BrandLime, contentColor = com.saferesale.app.ui.theme.BrandInk)
                     ) {
                         Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Submit Diagnostics & Calculate Score", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text("Submit test results", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     }
                 }
 
                 "complete" -> {
                     Spacer(Modifier.height(20.dp))
-                    Text("Diagnosis Complete!", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color(0xFF22C55E))
-                    Spacer(Modifier.height(6.dp))
-                    Text(statusText, textAlign = TextAlign.Center, fontSize = 14.sp)
-                    Spacer(Modifier.height(24.dp))
-                    Card(
-                        Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-                    ) {
-                        Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                "${diagnosticScore ?: 0}/100",
-                                fontSize = 44.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Text("Verified Diagnostic Score", fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                "$testsCount hardware modules successfully benchmarked.",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                            )
-                        }
-                    }
+                    com.saferesale.app.ui.components.ScorePanel(diagnosticScore, "Diagnostics", "Tests complete",
+                        "$testsCount hardware modules tested")
+                    Spacer(Modifier.height(14.dp))
+                    Text(statusText, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
                     Spacer(Modifier.height(28.dp))
                     Button(
                         onClick = onComplete,
                         modifier = Modifier.fillMaxWidth().height(50.dp),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(18.dp)
                     ) {
                         Text("Finish", fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     }
@@ -734,8 +707,8 @@ fun DiagModuleCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(
@@ -747,20 +720,20 @@ fun DiagModuleCard(
                     contentDescription = null,
                     modifier = Modifier.size(24.dp),
                     tint = when (isPassed) {
-                        true -> Color(0xFF16A34A)
+                        true -> com.saferesale.app.ui.theme.ActivateGreen
                         false -> MaterialTheme.colorScheme.error
                         null -> MaterialTheme.colorScheme.primary
                     }
                 )
                 Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(title, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     Text(
                         statusText,
-                        fontSize = 11.sp,
+                        style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.SemiBold,
                         color = when (isPassed) {
-                            true -> Color(0xFF16A34A)
+                            true -> com.saferesale.app.ui.theme.ActivateGreen
                             false -> MaterialTheme.colorScheme.error
                             null -> MaterialTheme.colorScheme.onSurfaceVariant
                         }
@@ -768,8 +741,8 @@ fun DiagModuleCard(
                 }
                 Button(
                     onClick = onAction,
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    shape = RoundedCornerShape(16.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
                 ) {
                     Text(actionLabel, fontSize = 12.sp)
                 }
@@ -777,8 +750,8 @@ fun DiagModuleCard(
             Spacer(Modifier.height(6.dp))
             Text(
                 description,
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

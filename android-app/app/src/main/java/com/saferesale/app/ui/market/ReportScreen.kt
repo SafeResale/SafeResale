@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -56,8 +58,8 @@ fun ReportScreen(
         Column(
             Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .padding(20.dp),
+                .padding(padding).imePadding()
+                .verticalScroll(rememberScrollState()).padding(20.dp),
         ) {
             if (done) {
                 Column(
@@ -76,21 +78,23 @@ fun ReportScreen(
                     Button(onClick = onBack) { Text("Back to listing") }
                 }
             } else {
-                Text(
-                    "What's wrong with this listing?",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                )
+                com.saferesale.app.ui.components.InkPanel {
+                    Column(Modifier.padding(18.dp)) {
+                        Text("What went wrong?", style = MaterialTheme.typography.titleLarge)
+                        Spacer(Modifier.height(6.dp))
+                        Text("Choose the closest reason. You can add details below.", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
                 Spacer(Modifier.height(12.dp))
                 reasons.forEach { r ->
                     val selected = reason == r
                     Surface(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { reason = r },
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (selected) TerritoryAccent.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable(enabled = !busy) { reason = r; error = null },
+                        shape = RoundedCornerShape(18.dp),
+                        color = if (selected) com.saferesale.app.ui.theme.BrandLime else MaterialTheme.colorScheme.surface,
                         border = BorderStroke(
                             1.dp,
-                            if (selected) TerritoryAccent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.13f),
+                            if (selected) com.saferesale.app.ui.theme.BrandLime else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.13f),
                         ),
                     ) {
                         Row(
@@ -148,8 +152,8 @@ fun ReportScreen(
                             }
                         }
                     },
-                    enabled = !busy,
-                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !busy && reason != null,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
                 ) {
                     if (busy) {
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)

@@ -14,6 +14,20 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.ui.text.font.FontWeight
+import com.saferesale.app.ui.components.Steps
+import com.saferesale.app.ui.theme.BrandInk
+import com.saferesale.app.ui.theme.BrandLime
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -173,22 +187,20 @@ private fun AngleGuideDiagram(angle: String) {
 }
 
 @Composable
-private fun AngleGuideCard(angle: String, step: Int) {
+private fun AngleGuideCard(angle: String) {
     val guide = ANGLE_GUIDES[angle] ?: AngleGuide(angle, "")
-    Card(Modifier.padding(12.dp)) {
-        Column(Modifier.padding(12.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Guide · ${guide.label}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                Text("$step/8", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    var expanded by remember { mutableStateOf(false) }
+    Surface(onClick = { expanded = !expanded }, modifier = Modifier.padding(12.dp),
+        shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface.copy(.95f)) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.CameraAlt, null, Modifier.size(20.dp))
+                Spacer(Modifier.width(12.dp))
+                Text(guide.hint, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    if (expanded) "Hide diagram" else "Show angle diagram")
             }
-            Text(guide.hint, style = MaterialTheme.typography.bodySmall)
-            Spacer(Modifier.height(8.dp))
-            AngleGuideDiagram(angle)
-            Text(
-                "Keep the item in focus and fill the frame.",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            if (expanded) AngleGuideDiagram(angle)
         }
     }
 }
@@ -267,7 +279,7 @@ fun CaptureScreen(token: String?, listingId: String?, onDone: () -> Unit) {
             msg = "Uploading $angle…"
             uploadCurrent(bytes, angle, mime, filename)
             val requiredDone = REQUIRED_ANGLES.all { a -> states.any { it.angle == a && it.status == "uploaded" } }
-            msg = if (requiredDone) "$angle uploaded — all required angles done, press Done." else "$angle uploaded."
+            msg = if (requiredDone) "Ready to verify. The two 45° photos are optional." else ""
             val missing = states.indexOfFirst { it.angle in REQUIRED_ANGLES && it.status != "uploaded" }
             if (missing >= 0) idx = missing else if (idx < ANGLES.lastIndex) idx++
         }
@@ -337,23 +349,24 @@ fun CaptureScreen(token: String?, listingId: String?, onDone: () -> Unit) {
         )
     }
 
-    val uploaded = states.count { it.status == "uploaded" }
     val requiredUploaded = states.count { it.status == "uploaded" && it.angle in REQUIRED_ANGLES }
     val requiredDone = requiredUploaded >= REQUIRED_ANGLES.size
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        val optionalTag = if (isOptionalAngle(ANGLES[idx])) "  (optional)" else ""
-        val angleName = ANGLES[idx].replace("_45", " 45 degrees").replaceFirstChar { it.uppercase() }
-        Text("${idx + 1}/8   $angleName$optionalTag", modifier = Modifier.padding(16.dp), style = MaterialTheme.typography.titleMedium)
-        Text(
-            "Uploaded $requiredUploaded/${REQUIRED_ANGLES.size} required · $uploaded/8 with 45° bonus",
-            modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium
-        )
+        Column(Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) {
+            Steps(1)
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                val label = ANGLE_GUIDES[ANGLES[idx]]?.label ?: ANGLES[idx]
+                Text(label, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+                Text(if (isOptionalAngle(ANGLES[idx])) "Optional" else "$requiredUploaded of ${REQUIRED_ANGLES.size} required",
+                    style = MaterialTheme.typography.labelLarge)
+            }
+        }
         if (!hasCamPerm) {
             Text("Camera permission is required for capture.", modifier = Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
             Button(onClick = { permLauncher.launch(Manifest.permission.CAMERA) }, modifier = Modifier.padding(horizontal = 16.dp)) { Text("Grant camera") }
         }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            AndroidView(factory = { c ->
+        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp).clip(RoundedCornerShape(24.dp))) {
+            if (hasCamPerm) AndroidView(factory = { c ->
                 PreviewView(c).also { pv ->
                     val fut = ProcessCameraProvider.getInstance(c)
                     fut.addListener({
@@ -366,30 +379,54 @@ fun CaptureScreen(token: String?, listingId: String?, onDone: () -> Unit) {
                     }, ContextCompat.getMainExecutor(c))
                 }
             }, modifier = Modifier.fillMaxSize())
-            AngleGuideCard(ANGLES[idx], idx + 1)
+            AngleGuideCard(ANGLES[idx])
         }
-        if (msg.isNotEmpty()) Text(msg, modifier = Modifier.padding(8.dp), style = MaterialTheme.typography.bodyMedium)
-        LazyColumn(Modifier.height(120.dp).padding(horizontal = 16.dp)) {
-            items(states) { s ->
-                val color = when (s.status) {
-                    "uploaded" -> MaterialTheme.colorScheme.primary
-                    "failed" -> MaterialTheme.colorScheme.error
-                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+        if (msg.isNotEmpty()) Text(msg, Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
+            style = MaterialTheme.typography.bodySmall, maxLines = 3)
+        val strip = rememberLazyListState()
+        LaunchedEffect(idx) { strip.animateScrollToItem((idx - 1).coerceAtLeast(0)) }
+        LazyRow(state = strip, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            itemsIndexed(states) { index, slot ->
+                val done = slot.status == "uploaded"
+                val failed = slot.status in listOf("failed", "captured")
+                Surface(onClick = { idx = index; msg = if (failed) slot.detail else "" },
+                    enabled = !busy && !restoring, shape = RoundedCornerShape(16.dp),
+                    color = when {
+                        index == idx -> BrandInk
+                        failed -> MaterialTheme.colorScheme.errorContainer
+                        done -> BrandLime
+                        else -> MaterialTheme.colorScheme.surfaceVariant
+                    }, contentColor = if (index == idx) BrandLime else if (done) BrandInk else MaterialTheme.colorScheme.onSurface) {
+                    Column(Modifier.widthIn(min = 64.dp).padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(when {
+                            done -> Icons.Default.CheckCircle
+                            failed -> Icons.Default.ErrorOutline
+                            else -> Icons.Default.CameraAlt
+                        }, slot.status, Modifier.size(18.dp))
+                        Text(ANGLE_GUIDES[slot.angle]?.label ?: slot.angle, style = MaterialTheme.typography.labelMedium)
+                    }
                 }
-                ListItem(
-                    headlineContent = { Text(if (isOptionalAngle(s.angle)) "${s.angle} (optional)" else s.angle) },
-                    supportingContent = { s.detail.takeIf { it.isNotEmpty() }?.let { Text(it) } },
-                    trailingContent = { Badge(containerColor = color, contentColor = androidx.compose.ui.graphics.Color.White) { Text(s.status) } }
-                )
             }
         }
-        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-            Button(onClick = { idx-- }, enabled = idx > 0 && !busy && !restoring) { Text("Back") }
-            Button(onClick = { captureAndUpload() }, enabled = !busy && !restoring && hasCamPerm && imageCapture != null) {
-                Text(if (busy) "Working…" else "Capture")
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { galleryLauncher.launch("image/*") }, modifier = Modifier.weight(1f),
+                enabled = !busy && !restoring) { Text("Gallery") }
+            Surface(onClick = { captureAndUpload() }, shape = CircleShape, color = BrandInk,
+                modifier = Modifier.size(74.dp).border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape).padding(5.dp),
+                enabled = !busy && !restoring && hasCamPerm && imageCapture != null) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (busy || restoring) CircularProgressIndicator(Modifier.size(26.dp), color = BrandLime)
+                    else Icon(Icons.Default.CameraAlt, "Capture photo", Modifier.size(28.dp), tint = BrandLime)
+                }
             }
-            Button(onClick = { galleryLauncher.launch("image/*") }, enabled = !busy && !restoring) { Text("Gallery") }
-            Button(onClick = onDone, enabled = requiredDone && !busy && !restoring) { Text("Done") }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                Button(onClick = onDone, enabled = requiredDone && !busy && !restoring,
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandLime, contentColor = BrandInk),
+                    contentPadding = PaddingValues(horizontal = 14.dp)) { Text("Verify", fontWeight = FontWeight.Bold) }
+            }
         }
     }
 }
