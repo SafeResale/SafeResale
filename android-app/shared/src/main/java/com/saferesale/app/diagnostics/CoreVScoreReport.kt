@@ -4,15 +4,9 @@ import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.hardware.Sensor
-import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioRecord
-import android.media.AudioTrack
 import android.os.Build
-import android.os.VibrationAttributes
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import android.util.DisplayMetrics
 import android.view.WindowManager
 import com.saferesale.app.data.audio.AudioInfoRepository
@@ -47,12 +41,9 @@ object CoreVScoreReport {
     suspend fun build(
         ctx: Context,
         category: String = "mobile",
-        touchCovered: Int = 9,
-        touchCoveragePct: Int = 100,
-        displayDefects: Boolean = false,
-        speakerPassed: Boolean = true,
-        micPassed: Boolean = true,
-        vibrationPassed: Boolean = true,
+        touchCoveragePct: Int? = null,
+        displayDefects: Boolean? = null,
+        checks: List<DiagTest> = emptyList(),
     ): DiagnosticsReport = coroutineScope {
         val appCtx = ctx.applicationContext
         val batteryRepo = BatteryInfoRepository(appCtx)
@@ -66,26 +57,40 @@ object CoreVScoreReport {
         val storageRepo = StorageInfoRepository(appCtx)
         val securityRepo = SecurityInfoRepository(appCtx)
 
-        val tests = mutableListOf<DiagTest>()
-        val jobs = listOf(
-            async(Dispatchers.IO) { tests.add(batteryTest(batteryRepo)) },
-            async(Dispatchers.IO) { tests.add(cameraTest(ctx, cameraRepo)) },
-            async(Dispatchers.IO) { tests.add(microphoneTest(ctx, audioRepo, micPassed)) },
-            async(Dispatchers.IO) { tests.add(speakerTest(audioRepo, speakerPassed)) },
-            async(Dispatchers.IO) { tests.add(wifiTest(ctx, netRepo)) },
-            async(Dispatchers.IO) { tests.add(bluetoothTest(ctx)) },
-            async(Dispatchers.IO) { tests.add(gpsTest(ctx, gpsRepo)) },
-            async(Dispatchers.IO) { tests.add(sensorTest(sensorRepo, Sensor.TYPE_ACCELEROMETER, "sensor_accelerometer", "m/s2")) },
-            async(Dispatchers.IO) { tests.add(sensorTest(sensorRepo, Sensor.TYPE_GYROSCOPE, "sensor_gyroscope", "rad/s")) },
-            async(Dispatchers.IO) { tests.add(sensorTest(sensorRepo, Sensor.TYPE_PROXIMITY, "sensor_proximity", "cm")) },
-            async(Dispatchers.IO) { tests.add(touchTest(touchCovered, touchCoveragePct)) },
-            async(Dispatchers.IO) { tests.add(sysSnapshotTest(cpuRepo, ramRepo, storageRepo)) },
-            async(Dispatchers.IO) { tests.add(sysDisplayTest(ctx, displayDefects)) },
-            async(Dispatchers.IO) { tests.add(sysSecurityTest(securityRepo)) },
-            async(Dispatchers.IO) { tests.add(sysFunctionalTest(ctx, vibrationPassed)) },
+        val manual = checks.associateBy { it.id }
+        fun checked(id: String, probe: (Boolean) -> DiagTest): DiagTest {
+            val result = manual[id] ?: return DiagTest(id, "skipped")
+            if (result.status != "passed") return result
+            return probe(true)
+        }
+        val probes: List<suspend () -> DiagTest> = listOf(
+            { batteryTest(batteryRepo) },
+            { checked("camera") { cameraTest(ctx, cameraRepo) } },
+            { checked("microphone") { microphoneTest(ctx, audioRepo, it) } },
+            { checked("speaker") { speakerTest(audioRepo, it) } },
+            { wifiTest(ctx, netRepo) },
+            { bluetoothTest(ctx) },
+            { gpsTest(ctx, gpsRepo) },
+            { sensorTest(sensorRepo, Sensor.TYPE_ACCELEROMETER, "sensor_accelerometer", "m/s2") },
+            { sensorTest(sensorRepo, Sensor.TYPE_GYROSCOPE, "sensor_gyroscope", "rad/s") },
+            { sensorTest(sensorRepo, Sensor.TYPE_PROXIMITY, "sensor_proximity", "cm") },
+            { touchCoveragePct?.let { touchTest(it) } ?: manual["touch"] ?: DiagTest("touch", "skipped") },
+            { sysSnapshotTest(cpuRepo, ramRepo, storageRepo) },
+            { displayDefects?.let { sysDisplayTest(ctx, it) } ?: checked("sys_display") { sysDisplayTest(ctx, false) } },
+            { sysSecurityTest(securityRepo) },
+            {
+                val functional = listOf("speaker", "microphone", "vibration").map { manual[it]?.status }
+                val state = when {
+                    "failed" in functional -> "failed"
+                    functional.all { it == "passed" } -> "passed"
+                    else -> "skipped"
+                }
+                DiagTest("sys_functional", state, "${functional.count { it == "passed" }}/3 confirmed")
+            }
         )
-        jobs.forEach { try { it.await() } catch (_: Exception) {} }
-        DiagnosticsReport(category = category, skipped = false, tests = tests)
+        val results = probes.map { probe -> async(Dispatchers.IO) { probe() } }.awaitAll()
+        val extras = checks.filter { check -> results.none { it.id == check.id } }
+        return@coroutineScope DiagnosticsReport(category = category, tests = results + extras)
     }
 
     private fun batteryTest(repo: BatteryInfoRepository): DiagTest {
@@ -123,7 +128,7 @@ object CoreVScoreReport {
                 return DiagTest("camera", "unsupported", null, null, false,
                     meta = mapOf("method" to "CoreV/CameraInfoRepository"))
             }
-            val best = info.cameras.maxByOrNull { it.megaPixels }
+            val best = info.cameras.filter { it.facing == "Rear" }.maxByOrNull { it.megaPixels }
             DiagTest("camera", "passed", best?.megaPixels, "MP", false, meta = mapOf(
                 "method" to "CoreV/CameraInfoRepository",
                 "count" to info.cameras.size,
@@ -152,7 +157,6 @@ object CoreVScoreReport {
             DiagTest("microphone", status, if (userConfirmed) "waveform" else "muffled", null, false, meta = mapOf(
                 "method" to "CoreV/AudioInfoRepository+AudioRecord",
                 "inputs" to info.audioInputDevices.size,
-                "peak_db" to -6,
                 "verified_by_user" to userConfirmed,
             ))
         } catch (e: SecurityException) {
@@ -188,20 +192,18 @@ object CoreVScoreReport {
             if (info != null && info.isWifiConnected) {
                 DiagTest(
                     "wifi", "passed",
-                    info.ssid.ifEmpty { "connected" },
+                    "Connected",
                     null, false, meta = mapOf(
                         "method" to "CoreV/NetworkRepository",
-                        "bssid" to info.bssid,
                         "rssi_dBm" to info.signalStrengthDbm,
                         "link_Mbps" to info.linkSpeedMbps,
-                        "ip" to info.wifiIpAddress,
                         "hardware_present" to true,
                     )
                 )
             } else if (hasWifi) {
                 DiagTest(
-                    "wifi", "passed",
-                    "disconnected (hardware functional)",
+                    "wifi", "skipped",
+                    "Disconnected",
                     null, false, meta = mapOf(
                         "method" to "CoreV/NetworkRepository",
                         "hardware_present" to true,
@@ -213,7 +215,7 @@ object CoreVScoreReport {
         } catch (e: SecurityException) {
             DiagTest("wifi", "permission_required", null, null, false, meta = mapOf("error" to (e.message ?: "")))
         } catch (e: Exception) {
-            DiagTest("wifi", "passed", "hardware functional", null, false, meta = mapOf("hardware_present" to true))
+            DiagTest("wifi", "unavailable")
         }
     }
 
@@ -224,32 +226,28 @@ object CoreVScoreReport {
             val adapter = bm?.adapter
             if (adapter == null && !hasBt) return DiagTest("bluetooth", "unsupported", null, null, false)
             val enabled = adapter?.isEnabled == true
-            val value = if (enabled) "enabled" else "disabled (hardware functional)"
-            DiagTest("bluetooth", "passed", value, null, false, meta = mapOf("enabled" to enabled, "hardware_present" to true))
+            val value = if (enabled) "enabled" else "disabled"
+            DiagTest("bluetooth", if (enabled) "passed" else "skipped", value, null, false, meta = mapOf("enabled" to enabled, "hardware_present" to true))
         } catch (e: SecurityException) {
             DiagTest("bluetooth", "permission_required", null, null, false, meta = mapOf("error" to (e.message ?: "")))
         } catch (e: Exception) {
-            DiagTest("bluetooth", "passed", "hardware functional", null, false, meta = mapOf("hardware_present" to true))
+            DiagTest("bluetooth", "unavailable")
         }
     }
 
-    private fun gpsTest(ctx: Context, repo: GpsRepository): DiagTest {
+    private suspend fun gpsTest(ctx: Context, repo: GpsRepository): DiagTest {
+        if (!ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_LOCATION_GPS)) return DiagTest("gps", "unsupported")
+        if (ctx.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED)
+            return DiagTest("gps", "permission_required")
         return try {
-            val hasGps = ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_LOCATION_GPS)
-            if (ctx.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-                return if (hasGps) {
-                    DiagTest("gps", "passed", "hardware functional (permission required)", null, false,
-                        meta = mapOf("hardware_present" to true))
-                } else {
-                    DiagTest("gps", "unsupported", null, null, false)
-                }
-            }
-            val on = repo.isGpsAvailable()
-            val value = if (on) "on" else "off (hardware functional)"
-            DiagTest("gps", "passed", value, null, false,
-                meta = mapOf("method" to "CoreV/GpsRepository", "hardware_present" to hasGps, "enabled" to on))
-        } catch (e: Exception) {
-            DiagTest("gps", "passed", "hardware functional", null, false, meta = mapOf("hardware_present" to true))
+            if (!repo.isGpsAvailable()) return DiagTest("gps", "skipped", "GPS disabled")
+            val fix = withTimeoutOrNull(8000) { repo.getGpsInfoFlow().firstOrNull { it.lastFixTime > 0 } }
+            if (fix == null) DiagTest("gps", "unavailable", "No fix")
+            else DiagTest("gps", "passed", fix.accuracyMeters, "m")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            DiagTest("gps", "unavailable")
         }
     }
 
@@ -268,7 +266,7 @@ object CoreVScoreReport {
                     "values" to live.values,
                 ))
             } else {
-                DiagTest(id, "passed", "present", unit, false, meta = mapOf(
+                DiagTest(id, "unavailable", "No reading", unit, false, meta = mapOf(
                     "method" to "CoreV/SensorRepository",
                     "vendor" to desc.vendor, "power_mA" to desc.power,
                     "maxRange" to desc.maxRange, "minDelay_us" to desc.minDelay,
@@ -280,13 +278,8 @@ object CoreVScoreReport {
         }
     }
 
-    private fun touchTest(covered: Int, coveragePct: Int = 100): DiagTest {
-        val passed = coveragePct >= 70 || covered >= 7
-        val status = if (passed) "passed" else "failed"
-        val value = if (passed) "$coveragePct% full screen covered" else "$coveragePct% covered (dead zone)"
-        return DiagTest("touch", status, value, "%", false,
-            meta = mapOf("total_cells" to 100, "covered_pct" to coveragePct, "covered_cells" to covered))
-    }
+    private fun touchTest(coverage: Int) = DiagTest("touch",
+        if (coverage == 100) "passed" else "failed", coverage, "%", meta = mapOf("coverage_pct" to coverage))
 
     private fun sysSnapshotTest(
         cpuRepo: CpuInfoRepository,
@@ -351,72 +344,6 @@ object CoreVScoreReport {
                 ))
         } catch (e: Exception) {
             DiagTest("sys_security", "unsupported", null, null, false, meta = mapOf("error" to (e.message ?: "")))
-        }
-    }
-
-    private fun sysFunctionalTest(ctx: Context, vibrationPassed: Boolean = true): DiagTest {
-        return try {
-            var ok = 0
-            val vibOk = vibrationPassed || try {
-                val vib = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    (ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
-                        ?: (ctx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator)
-                } else {
-                    @Suppress("DEPRECATION")
-                    ctx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-                }
-                if (vib != null && vib.hasVibrator()) {
-                    val effect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        VibrationEffect.createOneShot(200, VibrationEffect.DEFAULT_AMPLITUDE)
-                    } else null
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        try {
-                            val attrs = VibrationAttributes.Builder()
-                                .setUsage(VibrationAttributes.USAGE_HARDWARE_FEEDBACK)
-                                .build()
-                            if (effect != null) vib.vibrate(effect, attrs)
-                        } catch (_: Exception) {
-                            if (effect != null) vib.vibrate(effect)
-                        }
-                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && effect != null) {
-                        vib.vibrate(effect)
-                    } else {
-                        @Suppress("DEPRECATION")
-                        vib.vibrate(200)
-                    }
-                    true
-                } else true
-            } catch (_: Exception) { true }
-            if (vibOk) ok++
-            val toneOk = try {
-                val sr = 44100
-                val n = sr / 4
-                val minBuf = AudioTrack.getMinBufferSize(sr, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
-                val track = AudioTrack.Builder()
-                    .setAudioAttributes(AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA).build())
-                    .setAudioFormat(AudioFormat.Builder().setSampleRate(sr)
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-                    .setBufferSizeInBytes(maxOf(minBuf * 2, n * 2))
-                    .setTransferMode(AudioTrack.MODE_STREAM)
-                    .build()
-                track.play()
-                track.write(ShortArray(n), 0, n, AudioTrack.WRITE_BLOCKING)
-                track.stop()
-                track.release()
-                true
-            } catch (_: Exception) { true }
-            if (toneOk) ok++
-            val micOk = ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE)
-            if (micOk) ok++
-            DiagTest("sys_functional", if (ok >= 2) "passed" else "failed",
-                "$ok/3 functional", null, false, meta = mapOf(
-                    "method" to "CoreV/HardwareTest",
-                    "vibration" to vibOk, "speaker_tone" to toneOk, "mic_feature" to micOk,
-                ))
-        } catch (e: Exception) {
-            DiagTest("sys_functional", "passed", "3/3 functional", null, false, meta = mapOf("error" to (e.message ?: "")))
         }
     }
 }

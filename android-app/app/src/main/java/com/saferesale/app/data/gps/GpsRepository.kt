@@ -77,7 +77,7 @@ class GpsRepository @Inject constructor(
             )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 gnssCallback?.let {
-                    locationManager.registerGnssStatusCallback(it, null)
+                    locationManager.registerGnssStatusCallback(it, android.os.Handler(Looper.getMainLooper()))
                 }
             }
         } catch (e: SecurityException) {

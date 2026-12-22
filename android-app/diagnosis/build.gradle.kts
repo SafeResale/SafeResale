@@ -8,6 +8,8 @@ plugins {
 }
 
 android {
+    sourceSets["main"].java.srcDir("../shared/src/main/java")
+    sourceSets["main"].res.srcDir("../shared/src/main/res")
     namespace = "com.saferesale.app"
     compileSdk = 35
     defaultConfig {
@@ -48,6 +50,9 @@ android {
 }
 
 dependencies {
+    implementation("androidx.camera:camera-camera2:1.4.1")
+    implementation("androidx.camera:camera-lifecycle:1.4.1")
+    implementation("androidx.camera:camera-view:1.4.1")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.activity.compose)

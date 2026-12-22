@@ -3,8 +3,6 @@ package com.saferesale.app
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import com.saferesale.app.data.ApiClient
 import com.saferesale.app.ui.screens.diagnose.DiagnosisPairScreen
 
@@ -14,11 +12,13 @@ class MainActivity : ComponentActivity() {
         ApiClient.init(applicationContext)
         val token = intent?.getStringExtra("pairing_token").orEmpty()
         setContent {
-            DiagnosisPairScreen(
-                initialToken = token,
-                onBack = { finish() },
-                onComplete = { finish() }
-            )
+            com.saferesale.app.ui.theme.CoreVTheme(darkTheme = false) {
+                DiagnosisPairScreen(
+                    initialToken = token,
+                    onBack = { finish() },
+                    onComplete = { finish() }
+                )
+            }
         }
     }
 }

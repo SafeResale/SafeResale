@@ -152,7 +152,7 @@ interface ApiService {
 
 object ApiClient {
     private const val TAG = "ApiClient"
-    private val log = HttpLoggingInterceptor().apply { level = HttpLoggingInterceptor.Level.BODY }
+    private val log = HttpLoggingInterceptor().apply { level = HttpLoggingInterceptor.Level.NONE }
 
     /** Backend root. Real devices reach the dev machine over Wi-Fi (LAN IP);
      * emulators use the host loopback 10.0.2.2. */

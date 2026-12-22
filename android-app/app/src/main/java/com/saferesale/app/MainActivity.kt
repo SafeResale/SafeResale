@@ -422,7 +422,7 @@ fun BenchScaffold(
     val inFlow = flowListingId != null && onFlowScore != null
 
     var touchCovered by remember { mutableStateOf(setOf<Int>()) }
-    var touchCoveragePct by remember { mutableIntStateOf(100) }
+    var touchCoveragePct by remember { mutableIntStateOf(-1) }
     var touchPassed by remember { mutableStateOf(false) }
     var showTouchTest by remember { mutableStateOf(false) }
     var showDisplayTest by remember { mutableStateOf(false) }
@@ -452,7 +452,7 @@ fun BenchScaffold(
             try {
                 // Same CoreV repositories the bench screens display, mapped to
                 // the scoring contract (CoreVScoreReport) — no custom probes.
-                val report = CoreVScoreReport.build(ctx = ctx, category = flowCategory ?: "mobile", touchCovered = if (touchPassed) 9 else (touchCoveragePct * 9 / 100).coerceAtMost(8), touchCoveragePct = touchCoveragePct, displayDefects = displayDefects)
+                val report = CoreVScoreReport.build(ctx = ctx, category = flowCategory ?: "mobile", touchCoveragePct = touchCoveragePct.takeIf { it >= 0 }, displayDefects = displayDefects.takeIf { displayTested })
                 val passed = report.tests.count { it.status == "passed" }
                 syncMsg = "Syncing ${report.tests.size} CoreV results ($passed passed)…"
                 val body = DiagReportReq(
@@ -483,7 +483,7 @@ fun BenchScaffold(
             onComplete = { pct, passed ->
                 touchCoveragePct = pct
                 touchPassed = passed
-                if (passed) touchCovered = (0..8).toSet()
+                touchCovered = (0 until (pct * 9 / 100)).toSet()
                 showTouchTest = false
             },
             onCancel = { showTouchTest = false }

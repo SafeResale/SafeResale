@@ -44,6 +44,8 @@ plugins {
 }
 
 android {
+    sourceSets["main"].java.srcDir("../shared/src/main/java")
+    sourceSets["main"].res.srcDir("../shared/src/main/res")
     namespace = "com.saferesale.app"
     compileSdk = 35
     defaultConfig {

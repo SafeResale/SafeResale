@@ -14,9 +14,11 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
-    <uses-feature android:name="android.hardware.camera" android:required="true" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <application
+        android:icon="@mipmap/ic_diagnosis"
+        android:roundIcon="@mipmap/ic_diagnosis"
         android:label="SafeResale Diagnosis"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity android:name="com.saferesale.app.MainActivity"
