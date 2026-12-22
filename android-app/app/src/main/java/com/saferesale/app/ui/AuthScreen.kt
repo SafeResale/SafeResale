@@ -446,15 +446,11 @@ private fun GoogleButton(onClick: () -> Unit) {
         shape = RoundedCornerShape(17.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
-        Box(
-            Modifier
-                .size(22.dp)
-                .clip(CircleShape)
-                .background(Color.Transparent),
-            contentAlignment = Alignment.Center
-        ) {
-            Text("G", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary))
-        }
+        Image(
+            painter = painterResource(com.google.android.gms.base.R.drawable.googleg_standard_color_18),
+            contentDescription = null,
+            modifier = Modifier.size(18.dp)
+        )
         Spacer(Modifier.width(10.dp))
         Text("Continue with Google", style = MaterialTheme.typography.bodyLarge)
     }
