@@ -47,6 +47,7 @@ enum class MarketSort(val label: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExploreScreen(
+    nearby: androidx.compose.runtime.MutableState<NearbyArea?>,
     token: String?,
     initialCategory: String? = null,
     onBack: () -> Unit,
@@ -75,7 +76,7 @@ fun ExploreScreen(
 
     suspend fun loadPage(p: Int, append: Boolean) {
         try {
-            val resp = MarketplaceRepository.listings(token, selectedCategory, p, 12, query.trim(), sort.name.lowercase())
+            val resp = MarketplaceRepository.listings(token, selectedCategory, p, 12, query.trim(), sort.name.lowercase(), area = nearby.value)
             val newCovers = listingCovers(token, resp.items)
             items = if (append) (items + resp.items).distinctBy { it._id } else resp.items
             covers = covers + newCovers
@@ -88,7 +89,7 @@ fun ExploreScreen(
         }
     }
 
-    LaunchedEffect(token, selectedCategory, reloadKey, query, sort) {
+    LaunchedEffect(token, nearby.value, selectedCategory, reloadKey, query, sort) {
         loadingMore = false
         loading = true
         error = null
@@ -110,7 +111,7 @@ fun ExploreScreen(
         }
     }
 
-    LaunchedEffect(token, selectedCategory, reloadKey, query, sort, nearEnd, loading, page, total, error) {
+    LaunchedEffect(token, nearby.value, selectedCategory, reloadKey, query, sort, nearEnd, loading, page, total, error) {
         if (nearEnd && !loading && error == null && page * 12 < total) {
             loadingMore = true
             try {
@@ -258,6 +259,7 @@ fun ExploreScreen(
                         else -> Unit
                     }
 
+                    NearbyButton(nearby)
                     // Sort & Result Count Bar
                     Row(
                         modifier = Modifier
@@ -348,9 +350,10 @@ fun ExploreScreen(
                     EmptyMarketBox(
                         title = "No matching items",
                         subtitle = "Try searching for a different keyword or clear category filters.",
-                        actionLabel = if (query.isNotEmpty() || selectedCategory != null) "Clear all filters" else null,
+                        actionLabel = if (query.isNotEmpty() || selectedCategory != null || nearby.value != null) "Clear all filters" else null,
                         onAction = {
                             query = ""
+                            nearby.value = null
                             selectedCategory = null
                         }
                     )

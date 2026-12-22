@@ -113,3 +113,46 @@ def test_legacy_approval_requires_all_six_faces(last, expected):
     db.listing_images.distinct = AsyncMock(return_value=["front", "back", "left", "right", "top", last])
     item = {"_id": ObjectId(), "status": "approved"}
     assert asyncio.run(listings.available_to_buyers(db, item)) is expected
+
+
+def test_radius_filtered_before_count_and_paging(inventory):
+    asyncio.run(listings.list_listings(near_lat=12.9, near_lng=77.5, radius_km=25, sort="nearest", user={}))
+    pipeline = inventory.aggregate.call_args.args[0]
+    assert {"$match": {"distance_km": {"$lte": 25}}} in pipeline[:-1]
+    assert pipeline[-1]["$facet"]["items"][0] == {"$sort": {"distance_km": 1, "_id": -1}}
+    assert {"$match": {"_complete": True}} in pipeline[:-1]
+
+
+@pytest.mark.parametrize("args", [(None, 12, 5), (91, 10, 5), (0, 0, -1), (1, 2, None)])
+def test_invalid_radius_fails_closed(args):
+    with pytest.raises(HTTPException) as error:
+        listings.nearby_stages(*args)
+    assert error.value.status_code == 422
+
+
+def test_seller_chat_uses_selected_buyer_only(monkeypatch):
+    from app.api import chat
+    db = MagicMock()
+    monkeypatch.setattr(chat, "get_db", lambda: db)
+    monkeypatch.setattr(chat, "_ensure_indexes", AsyncMock())
+    seller, lid, a, b = (ObjectId() for _ in range(4))
+    threads = {uid: {"_id": ObjectId(), "buyer_id": uid, "seller_id": seller} for uid in (a, b)}
+    db.chat_threads.find.return_value.sort.return_value.to_list = AsyncMock(return_value=list(threads.values()))
+    db.chat_threads.find_one = AsyncMock(side_effect=lambda q: threads[q["buyer_id"]])
+    db.chat_threads.update_one = AsyncMock()
+    db.chat_messages.update_many = AsyncMock()
+    db.chat_messages.count_documents = AsyncMock(return_value=0)
+    db.chat_messages.find.return_value.sort.return_value.skip.return_value.limit.return_value.to_list = AsyncMock(return_value=[])
+    db.users.find_one = db.listings.find_one = AsyncMock(return_value=None)
+    def fetch(peer):
+        return asyncio.run(chat.get_messages(str(lid), MagicMock(query_params={}), page=1, page_size=100,
+                                              latest=True, with_user=peer, buyer_id=None, user={"sub": str(seller)}))
+    with pytest.raises(HTTPException) as exc:
+        fetch(None)
+    assert exc.value.status_code == 409
+    db.chat_messages.update_many.assert_not_awaited()
+    for uid in (a, b):
+        result = fetch(str(uid))
+        assert result["thread_id"] == str(threads[uid]["_id"])
+        assert db.chat_messages.find.call_args.args[0] == {"thread_id": threads[uid]["_id"]}
+        assert db.chat_messages.update_many.call_args.args[0]["thread_id"] == threads[uid]["_id"]

@@ -373,8 +373,10 @@ fun DiagnosisPairScreen(initialToken: String = "", onBack: () -> Unit, onComplet
     }
 }
 
+internal fun diagnosticLabel(id: String) = titles[id] ?: id.replace('_', ' ')
+
 @Composable
-private fun ResultLabel(status: String) {
+internal fun ResultLabel(status: String) {
     val bg = when(status) {
         "passed" -> BrandLime
         "failed" -> MaterialTheme.colorScheme.errorContainer

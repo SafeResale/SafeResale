@@ -96,6 +96,7 @@ private fun categoryIcon(category: String): ImageVector = when (category) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
+    nearby: androidx.compose.runtime.MutableState<NearbyArea?>,
     token: String?,
     actions: HomeActions,
     modifier: Modifier = Modifier,
@@ -111,9 +112,9 @@ fun HomeScreen(
     }
 
     val categoriesState = rememberApi(reloadKey) { MarketplaceRepository.categories() }
-    val listingsState = rememberApi(listOf("listings", token, selectedCategoryFilter, reloadKey)) {
+    val listingsState = rememberApi(listOf("listings", token, selectedCategoryFilter, nearby.value, reloadKey)) {
         coroutineScope {
-            val data = MarketplaceRepository.listings(token, selectedCategoryFilter, 1, 30)
+            val data = MarketplaceRepository.listings(token, selectedCategoryFilter, 1, 30, sort = if (nearby.value == null) "newest" else "nearest", area = nearby.value)
             val covers = listingCovers(token, data.items)
             data.items to covers
         }
@@ -141,7 +142,10 @@ fun HomeScreen(
                     Spacer(Modifier.height(8.dp))
 
                     // Sticky Search Bar
-                    HomeSearchBar(onClick = { actions.onExplore(null) })
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.weight(1f)) { HomeSearchBar(onClick = { actions.onExplore(null) }) }
+                        NearbyButton(nearby)
+                    }
 
                     Spacer(Modifier.height(10.dp))
 
@@ -206,7 +210,7 @@ fun HomeScreen(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                if (selectedCategoryFilter == null) "Latest finds" else "${selectedCategoryFilter?.replaceFirstChar { it.uppercase() }} Listings",
+                                if (nearby.value != null) "Near you" else if (selectedCategoryFilter == null) "Latest finds" else "${selectedCategoryFilter?.replaceFirstChar { it.uppercase() }} Listings",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
                             )
@@ -233,13 +237,13 @@ fun HomeScreen(
                             item(span = { GridItemSpan(2) }) {
                                 EmptyMarketBox(
                                     title = "No listings found",
-                                    subtitle = if (selectedCategoryFilter != null) {
+                                    subtitle = if (nearby.value != null) "Try a wider radius or search everywhere." else if (selectedCategoryFilter != null) {
                                         "No items found for this category yet. Be the first to post!"
                                     } else {
                                         "Be the first to list a device with AI verified inspection."
                                     },
-                                    actionLabel = "Sell an item",
-                                    onAction = actions.onSell,
+                                    actionLabel = if (nearby.value == null) "Sell an item" else "Search everywhere",
+                                    onAction = { if (nearby.value != null) nearby.value = null else actions.onSell() },
                                 )
                             }
                         } else {
@@ -301,7 +305,7 @@ private fun HomeSearchBar(onClick: () -> Unit) {
             )
             Spacer(Modifier.width(10.dp))
             Text(
-                "Search by item, brand or model",
+                "Search listings",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f)
@@ -381,6 +385,7 @@ private fun defaultCategories(): List<MarketCategory> = listOf(
 @Composable
 fun ShimmerCard() {
     Card(
+        modifier = Modifier.shimmer(),
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))

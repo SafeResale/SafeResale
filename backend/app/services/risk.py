@@ -61,6 +61,15 @@ def diagnostic_risk(diagnostics: dict | None, is_device: bool = True) -> Dict[st
         return {"score": 0.0, "confidence": 1.0, "basis": ["not_applicable"], "missing_penalty": 0}
     if not diagnostics or diagnostics.get("skipped"):
         return {"score": 30, "confidence": 0.5, "basis": ["skipped"], "missing_penalty": 10}
+    # The handheld v2 score already accounts for coverage and each failure.
+    # Use its complement once, excluding aggregate and informational rows.
+    if diagnostics.get("report_version") == "2.0" and diagnostics.get("score") is not None:
+        metrics = diagnostics.get("metrics") or {}
+        confirmed = metrics.get("passed", 0) + metrics.get("failed", 0)
+        return {"score": 100 - diagnostics["score"],
+                "confidence": 0.7 if confirmed >= 6 else 0.5,
+                "basis": diagnostics.get("basis") or ["weighted_diagnostics"],
+                "missing_penalty": diagnostics.get("missing_penalty", 0)}
     tests = diagnostics.get("tests", [])
     if not tests:
         return {"score": 25, "confidence": 0.6, "basis": ["no_tests"]}

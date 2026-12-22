@@ -46,7 +46,7 @@ import kotlinx.coroutines.isActive
 fun InboxScreen(
     token: String?,
     onStartCheck: () -> Unit,
-    onOpenThread: (String) -> Unit = {},
+    onOpenThread: (String, String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var threads by remember { mutableStateOf<List<ChatThread>>(emptyList()) }
@@ -140,8 +140,9 @@ fun InboxScreen(
                 .padding(padding),
         ) {
             when {
-                loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = TerritoryAccent)
+                loading && threads.isEmpty() -> Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    repeat(5) { Box(Modifier.fillMaxWidth().height(88.dp).clip(RoundedCornerShape(18.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant).shimmer()) }
                 }
 
                 error != null && threads.isEmpty() -> Box(
@@ -207,8 +208,15 @@ fun InboxScreen(
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(filteredThreads, key = { it.thread_id }) { thread ->
-                        ModernThreadCard(thread = thread, onClick = { onOpenThread(thread.listing_id) })
+                    filteredThreads.groupBy { it.role }.forEach { (role, conversations) ->
+                        if (selectedFilter == "all") item(key = "section-$role") {
+                            Text(if (role == "selling") "Selling" else "Buying",
+                                Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.titleLarge)
+                        }
+                        items(conversations, key = { it.thread_id }) { thread ->
+                            val peer = thread.other_user?.id.orEmpty()
+                            ModernThreadCard(token = token, thread = thread, onClick = { onOpenThread(thread.listing_id, peer) })
+                        }
                     }
                 }
             }
@@ -217,19 +225,16 @@ fun InboxScreen(
 }
 
 @Composable
-private fun ModernThreadCard(thread: ChatThread, onClick: () -> Unit) {
+private fun ModernThreadCard(token: String?, thread: ChatThread, onClick: () -> Unit) {
     val unread = thread.unread > 0
     val isSeller = thread.role == "selling"
 
     val name = thread.other_user?.name?.takeIf { it.isNotBlank() } ?: if (isSeller) "Buyer" else "Seller"
-    Surface(onClick = onClick, shape = RoundedCornerShape(22.dp),
+    Surface(onClick = onClick, enabled = !thread.other_user?.id.isNullOrBlank(), shape = RoundedCornerShape(22.dp),
         color = if (unread) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface) {
         Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(52.dp).clip(CircleShape).background(if (unread) BrandInk else BrandLime),
-                contentAlignment = Alignment.Center) {
-                Text(name.take(1).uppercase(), color = if (unread) BrandLime else BrandInk, style = MaterialTheme.typography.titleLarge)
-            }
+            ChatProductPhoto(token, thread.listing_id, name.take(1), Modifier.size(62.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -237,7 +242,7 @@ private fun ModernThreadCard(thread: ChatThread, onClick: () -> Unit) {
                     Text(timeAgo(thread.updated_at.takeIf { it != 0.0 } ?: thread.last_message_at),
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Text(listOfNotNull(if (isSeller) "Selling" else "Buying", thread.listing?.title).joinToString(" · "),
+                Text(thread.listing?.title?.ifBlank { "Listing" } ?: "Listing",
                     style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(thread.last_message, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -246,6 +251,20 @@ private fun ModernThreadCard(thread: ChatThread, onClick: () -> Unit) {
                     if (unread) Badge(containerColor = BrandInk, contentColor = BrandLime) { Text(thread.unread.toString()) }
                 }
             }
+        }
+    }
+}
+
+@Composable
+internal fun ChatProductPhoto(token: String?, listingId: String, initial: String, modifier: Modifier) {
+    val key by produceState<String?>(null, token, listingId) {
+        value = listingCoverKey(token, listingId)
+    }
+    Box(modifier.clip(RoundedCornerShape(16.dp)).background(BrandInk), contentAlignment = Alignment.Center) {
+        Text(initial.uppercase(), color = BrandLime, style = MaterialTheme.typography.titleMedium)
+        key?.let {
+            coil.compose.AsyncImage(model = imageUrl(it), contentDescription = null,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
         }
     }
 }

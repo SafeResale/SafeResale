@@ -34,6 +34,7 @@ import com.saferesale.app.ui.theme.TerritoryAccent
 
 @Composable
 fun MarketMainScreen(
+    nearby: androidx.compose.runtime.MutableState<NearbyArea?>,
     token: String?,
     onStartCheck: () -> Unit,
     onOpenListing: (String) -> Unit,
@@ -41,7 +42,7 @@ fun MarketMainScreen(
     onLogout: () -> Unit,
     onVerifySeller: () -> Unit,
     initialCategory: String?,
-    onOpenThread: (String) -> Unit = onOpenListing,
+    onOpenThread: (String, String) -> Unit,
     onDiagnoseDevice: (() -> Unit)? = null,
     onResumeCheck: ((listingId: String, category: String, step: String) -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -76,6 +77,7 @@ fun MarketMainScreen(
         ) {
             composable("home") {
                 HomeScreen(
+                    nearby = nearby,
                     token = token,
                     actions = HomeActions(
                         onOpenListing = onOpenListing,

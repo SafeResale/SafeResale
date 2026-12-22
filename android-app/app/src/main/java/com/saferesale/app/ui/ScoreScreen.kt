@@ -57,6 +57,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile", onDone: () -> Unit, onRetakePhotos: (() -> Unit)? = null) {
     val ctx = LocalContext.current
+    var cover by remember(listingId) { mutableStateOf<String?>(null) }
     var phase by remember { mutableStateOf("Starting…") }
     var vision by remember { mutableStateOf<Map<String, Any>?>(null) }
     var risk by remember { mutableStateOf<Map<String, Any>?>(null) }
@@ -73,7 +74,7 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
         scope.launch {
             try {
                 val auth = "Bearer $token"
-                phase = "Checking photos and condition…"
+                phase = "Analyzing photos and condition…"
                 vision = ApiClient.service.runVision(listingId, auth)
                 phase = "Checking for risks…"
                 risk = ApiClient.service.computeRisk(listingId, auth)
@@ -93,7 +94,7 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
                             @Suppress("UNCHECKED_CAST")
                             DiagTest(
                                 id = tm["id"]?.toString() ?: "",
-                                status = tm["status"]?.toString() ?: "passed",
+                                status = tm["status"]?.toString() ?: "skipped",
                                 value = tm["value"],
                                 unit = tm["unit"]?.toString(),
                                 simulated = tm["simulated"] as? Boolean ?: false,
@@ -125,6 +126,13 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
     }
 
     LaunchedEffect(listingId) { run() }
+    LaunchedEffect(listingId, token) {
+        if (listingId != null) runCatching {
+            val images = MarketplaceRepository.images(token, listingId)
+            val key = (images.firstOrNull { it.angle == "front" } ?: images.firstOrNull())?.stored_key
+            if (!key.isNullOrBlank()) cover = com.saferesale.app.ui.market.imageUrl(key)
+        }
+    }
 
     fun strMap(m: Any?): Map<String, Any?> = ((m as? Map<*, *>)?.entries
         ?.associate { (it.key?.toString() ?: "?") to it.value } ?: emptyMap())
@@ -141,13 +149,9 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
 
         Spacer(Modifier.height(8.dp))
         if (phase != "Done" && error.isEmpty()) {
-            InkPanel {
-                Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                    Text(phase, style = MaterialTheme.typography.titleMedium, color = Color.White)
-                    LinearProgressIndicator(Modifier.fillMaxWidth(), color = BrandLime, trackColor = Color.White.copy(.18f))
-                    Text("Keep this screen open while we check your listing.", color = Color.White)
-                }
-            }
+            PhotoScan(cover, phase, Modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(24.dp)))
+            Text("Keep this screen open while we check your listing.", Modifier.padding(top = 14.dp),
+                style = MaterialTheme.typography.bodyMedium)
         }
         if (error.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
@@ -196,7 +200,6 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
         val images = strMap(scores?.get("images"))
         val condition = strMap(scores?.get("condition") ?: vision?.get("condition"))
         val decision = strMap(scores?.get("decision") ?: risk?.get("decision"))
-        val badge = (scores?.get("risk") as? Map<*, *>)?.get("badge") ?: risk?.get("badge")
         val hardStops = ((decision["hard_stops"] as? List<*>) ?: emptyList<Any>())
 
         val trust = (strMap(scores?.get("trust"))["score"] as? Number)?.toInt() ?: (risk?.get("adjusted_score") as? Number)?.let { (100 - it.toDouble()).roundToInt().coerceIn(0, 100) }
@@ -251,12 +254,7 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
                         )
                     }
 
-                    if (badge != null && badge != "restricted") {
-                        Spacer(Modifier.height(4.dp))
-                        Text("Trust Badge: $badge", style = MaterialTheme.typography.labelMedium)
-                    }
-
-                    val hasDuplicateImages = hardStops.any {
+                    val hasDuplicateImages = decision["reason_code"] == "REVIEW_SIMILAR_ANGLES" || hardStops.any {
                         val m = it as? Map<*, *>
                         m?.get("code") == "HARD_DUPLICATE_IMAGES" || it.toString().contains("HARD_DUPLICATE_IMAGES")
                     }
@@ -303,13 +301,11 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
                         Spacer(Modifier.height(8.dp))
                         Button(
                             onClick = onRetakePhotos,
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(8.dp)
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         ) {
                             Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Re-take Required Photos", fontWeight = FontWeight.Bold)
+                            Text("Retake photos", fontWeight = FontWeight.Bold)
                         }
                     }
 
@@ -371,6 +367,24 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
         bench?.let { b ->
             Spacer(Modifier.height(12.dp))
             val diagScore = (scores?.get("diagnostic_score") as? Number)?.toInt()
+            val report = strMap(scores?.get("diagnostics"))
+            if (report["report_version"] == "2.0" && diagScore != null) {
+                val metrics = strMap(report["metrics"])
+                fun count(key: String) = (metrics[key] as? Number)?.toInt() ?: 0
+                ScorePanel(diagScore, "Hardware", "Diagnostic score",
+                    "${count("passed")} passed  ·  ${count("failed")} failed  ·  ${count("skipped") + count("permission_required") + count("unsupported")} unconfirmed")
+                Spacer(Modifier.height(12.dp))
+                val tests = (report["tests"] as? List<*>).orEmpty().map { strMap(it) }
+                tests.filter { it["id"] != "sys_functional" }.forEach { test ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                        val id = test["id"].toString()
+                        Text(com.saferesale.app.ui.screens.diagnose.diagnosticLabel(id),
+                            Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        com.saferesale.app.ui.screens.diagnose.ResultLabel(test["status"]?.toString() ?: "skipped")
+                    }
+                }
+                return@let
+            }
             ScorePanel(b.total, "Hardware", b.band,
                 "Diagnostics ${diagScore ?: "…"} / 100 · ${b.modules.count { it.counted }} of ${b.modules.size} modules tested")
             Spacer(Modifier.height(12.dp))

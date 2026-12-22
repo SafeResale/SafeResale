@@ -212,6 +212,7 @@ fun CaptureScreen(token: String?, listingId: String?, onDone: () -> Unit) {
     val scope = rememberCoroutineScope()
     var idx by remember { mutableStateOf(0) }
     var states by remember { mutableStateOf(ANGLES.map { AngleState(it, "pending") }) }
+    var scanPhoto by remember { mutableStateOf<ByteArray?>(null) }
     var busy by remember { mutableStateOf(false) }
     var restoring by remember(listingId) { mutableStateOf(true) }
     var msg by remember { mutableStateOf("") }
@@ -247,7 +248,7 @@ fun CaptureScreen(token: String?, listingId: String?, onDone: () -> Unit) {
         }
     }
 
-    suspend fun uploadCurrent(bytes: ByteArray, angle: String, mime: String, filename: String) {
+    suspend fun uploadCurrent(bytes: ByteArray, angle: String, mime: String, filename: String, blur: Double) {
         val auth = "Bearer $token"
         val lid = listingId ?: throw RuntimeException("No listing — restart the check from Home")
         // 1) token
@@ -259,7 +260,7 @@ fun CaptureScreen(token: String?, listingId: String?, onDone: () -> Unit) {
         // 2) bytes (authorized: key is bound to our upload token)
         ApiClient.putBytes(uploadUrl, bytes, mime, auth)
         // 3) confirm (server re-hashes + runs OpenCV quality)
-        val blur = withContext(Dispatchers.Default) { laplacianVariance(bytes) }
+        msg = "Checking image quality"
         ApiClient.service.confirmUpload(lid, ConfirmReq(
             upload_token = upToken,
             stored_key = key,
@@ -271,13 +272,15 @@ fun CaptureScreen(token: String?, listingId: String?, onDone: () -> Unit) {
 
     /** Shared gate: blur-check then upload. Used by camera capture and gallery picks. */
     suspend fun processBytes(angle: String, bytes: ByteArray, mime: String, filename: String) {
+        scanPhoto = bytes
+        msg = "Scanning for blur"
         val blur = withContext(Dispatchers.Default) { laplacianVariance(bytes) }
         if (blur < BLUR_THRESHOLD) {
             setState(angle, "captured", "too blurry (${blur.toInt()} < ${BLUR_THRESHOLD.toInt()}) — retake or pick another")
             msg = "$angle too blurry (score ${blur.toInt()}). Hold steady and retake, or pick another photo."
         } else {
             msg = "Uploading $angle…"
-            uploadCurrent(bytes, angle, mime, filename)
+            uploadCurrent(bytes, angle, mime, filename, blur)
             val requiredDone = REQUIRED_ANGLES.all { a -> states.any { it.angle == a && it.status == "uploaded" } }
             msg = if (requiredDone) "Ready to verify. The two 45° photos are optional." else ""
             val missing = states.indexOfFirst { it.angle in REQUIRED_ANGLES && it.status != "uploaded" }
@@ -291,6 +294,7 @@ fun CaptureScreen(token: String?, listingId: String?, onDone: () -> Unit) {
         if (uri == null) return@rememberLauncherForActivityResult
         val angle = ANGLES[idx]
         busy = true
+        msg = "Preparing photo"
         scope.launch {
             try {
                 val mime = ctx.contentResolver.getType(uri) ?: "image/jpeg"
@@ -310,8 +314,9 @@ fun CaptureScreen(token: String?, listingId: String?, onDone: () -> Unit) {
                 processBytes(angle, bytes, mime, name)
             } catch (e: Exception) {
                 setState(angle, "failed", e.message ?: "error")
-                msg = "$angle failed: ${e.message}"
+                msg = "Couldn’t upload this photo. Check your connection and try again."
             } finally {
+                scanPhoto = null
                 busy = false
             }
         }
@@ -335,13 +340,17 @@ fun CaptureScreen(token: String?, listingId: String?, onDone: () -> Unit) {
                             processBytes(angle, bytes, "image/jpeg", "$angle.jpg")
                         } catch (e: Exception) {
                             setState(angle, "failed", e.message ?: "error")
-                            msg = "$angle failed: ${e.message}"
+                            msg = "Couldn’t upload this photo. Check your connection and try again."
                         } finally {
+                            scanPhoto = null
+                            file.delete()
                             busy = false
                         }
                     }
                 }
                 override fun onError(e: ImageCaptureException) {
+                    file.delete()
+                    scanPhoto = null
                     busy = false
                     msg = "Capture failed: ${e.message}"
                 }
@@ -379,9 +388,9 @@ fun CaptureScreen(token: String?, listingId: String?, onDone: () -> Unit) {
                     }, ContextCompat.getMainExecutor(c))
                 }
             }, modifier = Modifier.fillMaxSize())
-            AngleGuideCard(ANGLES[idx])
+            if (busy) PhotoScan(scanPhoto, msg, Modifier.fillMaxSize()) else AngleGuideCard(ANGLES[idx])
         }
-        if (msg.isNotEmpty()) Text(msg, Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
+        if (!busy && msg.isNotEmpty()) Text(msg, Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
             style = MaterialTheme.typography.bodySmall, maxLines = 3)
         val strip = rememberLazyListState()
         LaunchedEffect(idx) { strip.animateScrollToItem((idx - 1).coerceAtLeast(0)) }

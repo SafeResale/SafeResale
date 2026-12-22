@@ -225,30 +225,23 @@ async def analyze_images_for_listing(listing_id: str) -> dict:
 async def run_diagnostics(listing_id: str, request: Request, user=Depends(get_current_user)):
     body = await request.json() if await request.body() else {}
     db = get_db()
-    # use canonical scoring service (device-diagnostics-contract.md + ml/device_diagnostics)
-    try:
-        from app.services.diagnostics import compute_diagnostics
-        scored = compute_diagnostics(body if isinstance(body, dict) else {})
-        score = int(scored.get("score", 0))
-        # enrich with scored metadata
-        tests = _normalize_diag_tests(body.get("tests", []) if isinstance(body, dict) else [])
-        doc = {"listing_id": ObjectId(listing_id), "device": body.get("device",{}), "category": body.get("category","mobile"),
-               "tests": tests, "skipped": body.get("skipped", False),
-               "score": score, "basis": scored.get("basis"), "missing_penalty": scored.get("missing_penalty"),
-               "metrics": scored.get("metrics"), "report_version": scored.get("report_version"),
-               "created_at": time.time()}
-    except Exception as e:
-        # fallback: simple failed count over normalized, testable tests
-        tests = _normalize_diag_tests(body.get("tests", []) if isinstance(body, dict) else [])
-        testable = [t for t in tests if t["status"] not in ("unsupported", "unavailable")]
-        score = min(100, len([t for t in testable if not t["passed"]])*22) if testable else 0
-        doc = {"listing_id": ObjectId(listing_id), "device": body.get("device",{}), "tests": tests, "skipped": body.get("skipped", False), "score": score, "created_at": time.time(), "error": str(e)}
+    if not isinstance(body, dict) or not isinstance(body.get("tests", []), list):
+        raise HTTPException(status_code=400, detail="Expected a diagnostic report")
+    oid = ObjectId(listing_id)
+    listing = await db.listings.find_one({"_id": oid})
+    if not listing:
+        raise HTTPException(status_code=404, detail="Listing not found")
+    if str(listing.get("seller_id")) != user["sub"] and user.get("role") not in ("admin", "inspector"):
+        raise HTTPException(status_code=403, detail="Not your listing")
+    from app.services.diagnostics import compute_diagnostics
+    tests = _normalize_diag_tests(body.get("tests", []))
+    scored = compute_diagnostics({**body, "tests": tests,
+                                  "category": listing.get("category") or body.get("category") or "mobile"})
+    score = round(scored["score"])
+    doc = {**scored, "listing_id": oid, "device": body.get("device", {}),
+           "tests": tests, "score": score, "created_at": time.time()}
     await db.diagnostics.insert_one(doc)
-    # Persist the canonical quality score on the listing so the trust badge can
-    # read it directly; only the ml-service result (no "error") is a quality
-    # score, the fallback path counts failures and is excluded.
-    if not doc.get("error") and score is not None:
-        await db.listings.update_one({"_id": ObjectId(listing_id)}, {"$set": {"diagnostic_score": score}})
+    await db.listings.update_one({"_id": oid}, {"$set": {"diagnostic_score": score}})
     await audit_log(actor_id=ObjectId(user["sub"]), actor_role=user.get("role"), action="verification.run_diagnostics", target_type="listing", target_id=ObjectId(listing_id), detail={"score": score, "skipped": doc.get("skipped")}, ip=request.client.host if request.client else None, request_id=request.headers.get("X-Request-ID"))
     out = _oid_str(doc)
     return {"diagnostics_report": out, "diagnostic_score": score, "scored": out}
@@ -285,7 +278,7 @@ async def latest_scores(listing_id: str, user=Depends(get_current_user)):
         diagnostic=diag,
     )
     decision_dict = _oid_str(decision) or {}
-    if decision_dict:
+    if decision_dict and decision_dict.get("reason_code") != "REVIEW_SIMILAR_ANGLES":
         # Dynamically ensure review_reasons, actionable_tips, and device mismatch are present
         from app.services.decision import decide_with_stops
         flat_dets = []
@@ -420,7 +413,10 @@ async def score_listing(listing_id: str):
         except Exception:
             visual_analysis = {"status": "skipped"}
 
-    decision = decide_with_stops(risk, listing or {}, images, flat_dets, diagnostic=diag, visual_analysis=visual_analysis)
+    from app.services.decision import repeated_views
+    similar = await asyncio.to_thread(repeated_views, images) if len(images) >= 4 else False
+    decision = decide_with_stops(risk, listing or {}, similar_views=similar,
+                                 images=images, detections=flat_dets, diagnostic=diag, visual_analysis=visual_analysis)
     # badge
     listing_status = listing.get("status", "verifying") if listing else "verifying"
     badge = badge_for(decision["status"], listing_status)
@@ -439,7 +435,7 @@ async def score_listing(listing_id: str):
                 "badge": badge,
             }
         }
-        if diag and "error" not in diag and diag.get("score") is not None:
+        if diag and not diag.get("error") and diag.get("score") is not None:
             upsert["diagnostic_score"] = int(diag["score"])
         # Persist the trust verdict too so the stored product carries it.
         from app.api.listings import _trust_rating

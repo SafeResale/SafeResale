@@ -44,7 +44,7 @@ from pathlib import Path
 from typing import Any
 
 # Scoring config version (R-RISK-06: versioned config). Bump when weights change.
-REPORT_VERSION = "1.0"
+REPORT_VERSION = "2.0"
 
 # Valid per-test statuses.
 PASSED = "passed"
@@ -62,20 +62,22 @@ NOT_PASSED = {FAILED, PERMISSION_REQUIRED, SKIPPED}
 
 # Per-category test schema: test id -> weight (0..1). Sum need not equal 1; the
 # score is the fraction of weight earned. Add categories as needed.
+# Points sum to 100. Motion and proximity split points between a live
+# sensor reading and a response to the user's actions. sys_functional
+# summarizes three individual checks and must not earn points again.
+HANDHELD = {
+    "battery": .12, "camera": .10, "front_camera": .06,
+    "microphone": .07, "speaker": .07,
+    "touch": .12, "multitouch": .05, "sys_display": .10,
+    "wifi": .04, "bluetooth": .03, "gps": .04,
+    "buttons": .04, "vibration": .03, "motion": .03, "proximity": .02,
+    "sensor_accelerometer": .02, "sensor_gyroscope": .02, "sensor_proximity": .02,
+    "sys_snapshot": .01, "sys_security": .01,
+}
+
 SCHEMAS: dict[str, dict[str, float]] = {
-    "mobile": {
-        "battery": 0.20,
-        "camera": 0.15,
-        "microphone": 0.10,
-        "speaker": 0.10,
-        "touch": 0.12,
-        "wifi": 0.08,
-        "bluetooth": 0.05,
-        "gps": 0.05,
-        "sensor_accelerometer": 0.05,
-        "sensor_gyroscope": 0.05,
-        "sensor_proximity": 0.05,
-    },
+    "mobile": HANDHELD,
+    "tablet": HANDHELD,
     "laptop": {
         "battery": 0.18,
         "display": 0.15,
@@ -87,17 +89,6 @@ SCHEMAS: dict[str, dict[str, float]] = {
         "wifi": 0.07,
         "bluetooth": 0.05,
         "ports": 0.07,
-    },
-    "tablet": {
-        "battery": 0.20,
-        "display": 0.15,
-        "camera": 0.15,
-        "microphone": 0.10,
-        "speaker": 0.10,
-        "touch": 0.12,
-        "wifi": 0.08,
-        "bluetooth": 0.05,
-        "gps": 0.05,
     },
     "generic": {
         "power": 0.25,
@@ -154,20 +145,32 @@ def compute_diagnostics(
 
     Returns a dict with {score, basis, missing_penalty, metrics, report_version}.
     """
-    category = str(report.get("category") or "generic")
+    category = str(report.get("category") or "generic").strip().lower()
+    if category in ("phone", "smartphone", "mobiles"):
+        category = "mobile"
     schema = schema_for(category)
 
     skipped = bool(report.get("skipped", False))
     raw_tests = report.get("tests") or []
 
     # Map each reported test to the schema. Only tests the category expects count.
-    results = []
-    reported_ids = set()
+    # Count each check once. A duplicate pass cannot hide a failed test.
+    by_id = {}
+    priority = {UNSUPPORTED: 0, UNAVAILABLE: 0, PASSED: 1, SKIPPED: 2,
+                PERMISSION_REQUIRED: 3, FAILED: 4}
     for t in raw_tests:
+        if not isinstance(t, dict):
+            continue
         clean = normalize_test(t)
-        reported_ids.add(clean["id"])
-        if clean["id"] in schema:
-            results.append(clean)
+        tid = clean["id"]
+        if tid == "display" and "sys_display" in schema:
+            tid = clean["id"] = "sys_display"
+        if tid not in schema:
+            continue
+        if tid not in by_id or priority[clean["status"]] > priority[by_id[tid]["status"]]:
+            by_id[tid] = clean
+    results = list(by_id.values())
+    reported_ids = set(by_id)
 
     # Expected-but-not-reported tests => fail to score (count as missing).
     for tid in schema:
@@ -221,11 +224,12 @@ def compute_diagnostics(
             "earned": round(earned, 3),
             "passed": sum(1 for r in results if r["passed"]),
             "failed": len(failed_ids),
+            "skipped": sum(r["status"] == SKIPPED for r in results),
             "permission_required": len(perf_req),
             "unsupported": unsupported,
         },
         "category": category,
-        "report_version": REPORT_VERSION,
+        "report_version": REPORT_VERSION if category in ("mobile", "tablet") else "1.0",
     }
 
 

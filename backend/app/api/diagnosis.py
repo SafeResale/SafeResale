@@ -124,7 +124,7 @@ async def create_session(body: dict, request: Request, user=Depends(get_current_
         raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Listing not found"})
     if str(listing.get("seller_id")) != user["sub"] and user.get("role") not in ("admin", "inspector"):
         raise HTTPException(status_code=403, detail={"code": "forbidden", "message": "Not your listing"})
-    category = body.get("category") or listing.get("category") or "mobile"
+    category = listing.get("category") or body.get("category") or "mobile"
     existing = await db.diagnosis_sessions.find_one(
         {"listing_id": oid, "state": {"$in": ["token_generated", "waiting_for_app", "paired", "in_progress"]}},
         sort=[("created_at", -1)])
@@ -240,10 +240,10 @@ async def submit_results(session_id: str, body: dict, request: Request):
         raise HTTPException(status_code=409, detail={"code": "no_result_slot", "message": "No result submission slots left"})
     new_state = _transition(session, "results_received")
     tests = body.get("tests")
-    if not isinstance(tests, list):
+    if not isinstance(tests, list) or any(not isinstance(t, dict) for t in tests):
         raise HTTPException(status_code=400, detail={"code": "bad_tests", "message": "tests must be a list"})
     device = body.get("device") if isinstance(body.get("device"), dict) else (session.get("device_info") or {})
-    category = body.get("category") or session.get("category") or "mobile"
+    category = session.get("category") or "mobile"
     if (category == "laptop" or (isinstance(device, dict) and device.get("device_type") == "laptop")) and isinstance(device, dict):
         device.setdefault("device_type", "laptop")
         listing = await db.listings.find_one({"_id": session["listing_id"]})
@@ -260,14 +260,12 @@ async def submit_results(session_id: str, body: dict, request: Request):
         from app.services.diagnostics import compute_diagnostics
         scored = compute_diagnostics({"device": device or {}, "category": category, "tests": tests,
                                      "skipped": bool(body.get("skipped", False))})
-        score = int(scored.get("score", 0))
+        score = round(scored["score"])
         scored_meta = {"basis": scored.get("basis"), "missing_penalty": scored.get("missing_penalty"),
                        "metrics": scored.get("metrics"), "report_version": scored.get("report_version")}
         had_error = False
     except Exception as e:
-        score = None
-        scored_meta = {"error": str(e)}
-        had_error = True
+        raise HTTPException(status_code=500, detail="Unable to score report. Please retry.") from e
 
     try:
         from app.api.verification import _normalize_diag_tests

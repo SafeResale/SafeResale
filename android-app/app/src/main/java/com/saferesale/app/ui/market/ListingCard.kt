@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.NearMe
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.*
@@ -94,14 +95,14 @@ fun ListingCard(
                 Spacer(Modifier.height(4.dp))
                 if (timeAgo(listing.created_at).isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
-                        Icons.Default.Schedule,
+                        if (listing.distance_km == null) Icons.Default.Schedule else Icons.Default.NearMe,
                         contentDescription = null,
                         modifier = Modifier.size(12.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.width(3.dp))
                     Text(
-                        timeAgo(listing.created_at),
+                        listing.distance_km?.let { if (it < 1) "< 1 km away" else "%.1f km away".format(it) } ?: timeAgo(listing.created_at),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -191,14 +192,14 @@ fun ListingHorizontalCard(
                 Spacer(Modifier.weight(1f))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
-                        Icons.Default.Schedule,
+                        if (listing.distance_km == null) Icons.Default.Schedule else Icons.Default.NearMe,
                         contentDescription = null,
                         modifier = Modifier.size(12.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.width(3.dp))
                     Text(
-                        timeAgo(listing.created_at),
+                        listing.distance_km?.let { if (it < 1) "< 1 km away" else "%.1f km away".format(it) } ?: timeAgo(listing.created_at),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -220,30 +221,26 @@ fun TrustBadge(listing: MarketListing, modifier: Modifier = Modifier) {
 /** Generic trust pill (score + color provided by the caller). */
 @Composable
 fun TrustPill(score: Int, color: Color, modifier: Modifier = Modifier) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(50),
-        color = Color.White.copy(alpha = 0.92f),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.45f)),
-        shadowElevation = 1.dp,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                Icons.Default.Shield,
-                contentDescription = null,
-                tint = color,
-                modifier = Modifier.size(12.dp),
-            )
-            Spacer(Modifier.width(3.dp))
-            Text(
-                "Trust $score",
-                style = MaterialTheme.typography.labelSmall,
-                color = color,
-                fontWeight = FontWeight.Bold,
-            )
+    val ink = com.saferesale.app.ui.theme.BrandInk
+    val lime = com.saferesale.app.ui.theme.BrandLime
+    val accent = when (color) {
+        com.saferesale.app.ui.theme.StatusGood -> lime
+        com.saferesale.app.ui.theme.StatusWarning -> Color(0xFFFFD27A)
+        else -> Color(0xFFFF9E94)
+    }
+    Surface(modifier = modifier, shape = RoundedCornerShape(14.dp),
+        color = ink.copy(alpha = .95f), shadowElevation = 2.dp) {
+        Row(Modifier.padding(start = 6.dp, end = 10.dp, top = 5.dp, bottom = 5.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(progress = { score.coerceIn(0, 100) / 100f },
+                    modifier = Modifier.fillMaxSize(), color = accent, trackColor = Color.White.copy(.2f),
+                    strokeWidth = 2.dp, gapSize = 0.dp)
+                Icon(Icons.Default.Shield, null, Modifier.size(12.dp), tint = accent)
+            }
+            Text("Trust", color = Color.White, style = MaterialTheme.typography.labelSmall)
+            Text(score.toString(), color = accent, style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.ExtraBold)
         }
     }
 }

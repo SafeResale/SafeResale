@@ -1,4 +1,7 @@
 import re
+import math
+from typing import Annotated
+from fastapi import Header
 import secrets
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
@@ -389,8 +392,38 @@ async def get_listing(listing_id: str, user=Depends(get_current_user)):
         doc["assessment"] = None
     return {"listing": _clean_doc(doc)}
 
+def nearby_stages(lat, lng, radius):
+    """Great-circle distance in km, before photo lookup, count and pagination."""
+    if lat is None and lng is None and radius is None:
+        return []
+    if (lat is None or lng is None or radius is None or not -90 <= lat <= 90
+            or not -180 <= lng <= 180 or not 1 <= radius <= 500):
+        raise HTTPException(status_code=422, detail="Select a valid center and radius")
+    # Clamp the cosine to avoid acos domain errors at coincident points.
+    radians = {"$degreesToRadians": "$latitude"}
+    delta = {"$degreesToRadians": {"$subtract": ["$longitude", lng]}}
+    cosine = {"$add": [
+        {"$multiply": [math.sin(math.radians(lat)), {"$sin": radians}]},
+        {"$multiply": [math.cos(math.radians(lat)), {"$cos": radians}, {"$cos": delta}]},
+    ]}
+    return [
+        {"$match": {"latitude": {"$gte": max(-90, lat - radius / 111), "$lte": min(90, lat + radius / 111)},
+                    "longitude": {"$gte": -180, "$lte": 180}}},
+        {"$addFields": {"distance_km": {"$multiply": [
+            6371.0, {"$acos": {"$min": [1, {"$max": [-1, cosine]}]}}
+        ]}}},
+        {"$match": {"distance_km": {"$lte": radius}}},
+    ]
+
+
 @router.get("")
-async def list_listings(category: str | None = None, page: int = 1, page_size: int = 20, search: str = "", sort: str = "newest", user=Depends(get_current_user)):
+async def list_listings(
+    category: str | None = None, page: int = 1, page_size: int = 20,
+    search: str = "", sort: str = "newest", user=Depends(get_current_user),
+    near_lat: Annotated[float | None, Header()] = None,
+    near_lng: Annotated[float | None, Header()] = None,
+    radius_km: int | None = None,
+):
     db = get_db()
     q: dict = {}
     if category:
@@ -405,8 +438,12 @@ async def list_listings(category: str | None = None, page: int = 1, page_size: i
     ordering = [order.get(sort, ("created_at", -1)), ("_id", -1)]
     if page < 1 or not 1 <= page_size <= 100:
         raise HTTPException(status_code=422, detail="Invalid page or page size")
+    nearby = nearby_stages(near_lat, near_lng, radius_km)
+    if nearby and sort == "nearest":
+        ordering = [("distance_km", 1), ("_id", -1)]
     result = await db.listings.aggregate([
         {"$match": q},
+        *nearby,
         *photo_coverage_stages(),
         {"$match": {"_complete": True}},
         {"$project": {"_complete": 0}},

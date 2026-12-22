@@ -463,6 +463,7 @@ async def get_messages(
     request: Request,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
+    latest: bool = False,
     with_user: Optional[str] = Query(None, alias="with"),
     buyer_id: Optional[str] = Query(None),
     user=Depends(get_current_user),
@@ -497,9 +498,8 @@ async def get_messages(
         if len(candidates) == 1:
             thread = candidates[0]
         else:
-            # seller with multiple buyers and no hint — return most recent thread's messages
-            # (client should specify with=buyer_id for precise thread)
-            thread = candidates[0]
+            raise HTTPException(status_code=409, detail={"code": "ambiguous_thread",
+                "message": "Select a buyer from your inbox."})
 
     if thread is None:
         return {"messages": [], "total": 0, "page": page, "page_size": page_size, "thread_id": None}
@@ -507,7 +507,12 @@ async def get_messages(
     thread_id = thread["_id"]
     total = await db.chat_messages.count_documents({"thread_id": thread_id})
     skip = (page - 1) * page_size
-    msgs = await db.chat_messages.find({"thread_id": thread_id}).sort("created_at", 1).skip(skip).limit(page_size).to_list(page_size)
+    direction = -1 if latest else 1
+    msgs = await db.chat_messages.find({"thread_id": thread_id}).sort(
+        [("created_at", direction), ("_id", direction)]
+    ).skip(skip).limit(page_size).to_list(page_size)
+    if latest:
+        msgs.reverse()
 
     # Mark read: messages sent by other user become read, and unread count reset
     await db.chat_messages.update_many({"thread_id": thread_id, "sender_id": {"$ne": uid}, "read": False}, {"$set": {"read": True}})

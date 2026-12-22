@@ -140,7 +140,10 @@ async def test_diagnosis_session_flow_and_token_security(monkeypatch):
 
     # 7. Submitting results with valid token succeeds and updates listing
     tests = [
-        {"id": "touch", "name": "Multi-touch screen", "status": "passed"},
+        {"id": "touch", "name": "Touch grid", "status": "passed"},
+        {"id": "multitouch", "status": "passed"},
+        {"id": "front_camera", "status": "passed"},
+        {"id": "buttons", "status": "passed"},
         {"id": "battery", "name": "Battery health", "status": "passed"},
         {"id": "camera", "name": "Rear Camera", "status": "passed"},
         {"id": "wifi", "name": "Wi-Fi Connectivity", "status": "passed"},
@@ -159,6 +162,7 @@ async def test_diagnosis_session_flow_and_token_security(monkeypatch):
     assert res_status.status_code == 200
     st_body = res_status.json()
     assert st_body["diagnosis_state"] == "results_received"
+    assert st_body["diagnostic_score"] == results_body["diagnostic_score"] == 53
 
     # 8. Seller verifies session
     res_verify = client.post(f"/diagnosis/sessions/{session_id}/verify", headers=headers)

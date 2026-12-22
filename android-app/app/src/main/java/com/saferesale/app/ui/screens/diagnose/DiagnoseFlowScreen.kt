@@ -205,12 +205,17 @@ fun DiagnoseFlowScreen(
                         diagnosticScore = (resDoc?.get("score") as? Number)?.toInt()
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (_: Exception) {}
+                    } catch (_: Exception) {
+                        statusText = "Waiting for verification. Retrying…"
+                        delay(2500)
+                        continue
+                    }
                     stage = "done"
                     break
                 }
 
                 if (st == "verification_completed") {
+                    diagnosticScore = ((s?.get("results") as? Map<*, *>)?.get("score") as? Number)?.toInt()
                     stage = "done"
                     break
                 }
@@ -554,9 +559,16 @@ fun DiagnoseFlowScreen(
                             onClick = {
                                 try {
                                     val launchIntent = context.packageManager.getLaunchIntentForPackage("com.saferesale.diagnosis")
-                                    launchIntent?.putExtra("pairing_token", pairingToken)
-                                    launchIntent?.let { context.startActivity(it) }
-                                } catch (_: Exception) {}
+                                    // Keep this paired check in the listing task, even if the
+                                    // standalone app has an unfinished local check elsewhere.
+                                    requireNotNull(launchIntent)
+                                    launchIntent.flags = 0
+                                    launchIntent.putExtra("pairing_token", pairingToken)
+                                    context.startActivity(launchIntent)
+                                } catch (_: Exception) {
+                                    errorMessage = "Couldn’t open Diagnosis. Try testing this phone here."
+                                    stage = "error"
+                                }
                             },
                             modifier = Modifier.fillMaxWidth().height(48.dp)
                         ) {

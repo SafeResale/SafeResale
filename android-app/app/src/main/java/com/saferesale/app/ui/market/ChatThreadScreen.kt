@@ -60,6 +60,7 @@ import kotlinx.coroutines.launch
 fun ChatThreadScreen(
     token: String?,
     listingId: String,
+    peer: String? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -98,19 +99,21 @@ fun ChatThreadScreen(
     fun refreshEscrow() {
         if (!token.isNullOrBlank()) {
             scope.launch {
-                escrowOrder = MarketplaceRepository.getListingEscrow(token, listingId)
+                escrowOrder = MarketplaceRepository.getListingEscrow(token, listingId)?.takeIf {
+                    peer == null || it["user_role"] == "buyer" || it["buyer_id"]?.toString() == peer
+                }
             }
         }
     }
 
-    LaunchedEffect(listingId, token) {
+    LaunchedEffect(listingId, peer, token) {
         refreshEscrow()
     }
 
     suspend fun load() {
         if (token.isNullOrBlank()) return
         try {
-            val result = MarketplaceRepository.getMessages(token, listingId, page = 1, pageSize = 100)
+            val result = MarketplaceRepository.getMessages(token, listingId, page = 1, pageSize = 100, withUser = peer)
             messages = result.messages
             if (!result.otherUserName.isNullOrBlank()) {
                 otherName = result.otherUserName
@@ -140,7 +143,7 @@ fun ChatThreadScreen(
 
             if (otherName.isNullOrBlank()) {
                 runCatching { MarketplaceRepository.getThreads(token) }.onSuccess { threads ->
-                    threads.firstOrNull { it.listing_id == listingId }?.let {
+                    threads.firstOrNull { it.listing_id == listingId && (peer == null || peer == it.other_user?.id) }?.let {
                         if (listingTitle.isNullOrBlank()) listingTitle = it.listing?.title
                         if (listingPrice <= 0.0) listingPrice = it.listing?.price ?: 0.0
                         if (otherName.isNullOrBlank()) otherName = it.other_user?.name
@@ -234,24 +237,28 @@ fun ChatThreadScreen(
         }
     }
 
-    LaunchedEffect(listingId, token) {
+    LaunchedEffect(listingId, peer, token) {
         runCatching { MarketplaceRepository.profile(token) }.onSuccess { currentUserId = it.id }
         load()
     }
 
+    var activityOpen by remember { mutableStateOf(false) }
+    val conversation = remember(messages) { messages.filterNot { it.type == "system" } }
+    val events = remember(messages) { messages.filter { it.type == "system" }.asReversed() }
+
     // Auto-scroll to bottom on new message
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.size - 1)
+    LaunchedEffect(conversation.lastOrNull()?.id) {
+        if (conversation.isNotEmpty()) {
+            listState.animateScrollToItem(conversation.lastIndex)
         }
     }
 
     // Poll every 3s
-    LaunchedEffect(listingId, token) {
+    LaunchedEffect(listingId, peer, token) {
         while (isActive) {
             delay(3000)
             if (!token.isNullOrBlank() && !blocked) {
-                runCatching { MarketplaceRepository.getMessages(token, listingId, page = 1, pageSize = 100) }
+                runCatching { MarketplaceRepository.getMessages(token, listingId, page = 1, pageSize = 100, withUser = peer) }
                     .onSuccess { result ->
                         val msgs = result.messages
                         if (msgs.size > messages.size && messages.isNotEmpty()) {
@@ -267,7 +274,7 @@ fun ChatThreadScreen(
                                 )
                             }
                         }
-                        if (msgs.size != messages.size) {
+                        if (msgs != messages) {
                             messages = msgs
                             refreshEscrow()
                         }
@@ -302,14 +309,15 @@ fun ChatThreadScreen(
                     Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 6.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-                        Box(Modifier.size(46.dp).clip(CircleShape).background(BrandLime), contentAlignment = Alignment.Center) {
-                            Text(initial, style = MaterialTheme.typography.titleLarge, color = BrandInk)
-                        }
+                        ChatProductPhoto(token, listingId, initial, Modifier.size(46.dp))
                         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                             Text(displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1,
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                             Text(listingTitle ?: "Listing", style = MaterialTheme.typography.bodySmall, maxLines = 1,
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (events.isNotEmpty()) TextButton(onClick = { activityOpen = true }) {
+                            Text("Activity", style = MaterialTheme.typography.labelLarge)
                         }
                         IconButton(onClick = { safetyOpen = true }) { Icon(Icons.Default.Security, "Chat safety tips") }
                     }
@@ -607,11 +615,7 @@ fun ChatThreadScreen(
                             }
                         }
                     } else if (escrowStatus == "released") {
-                        val completionMsg = if (isSellerOfListing) {
-                            "SafePay Complete! Your earnings of ₹$heldAmount will be credited to your bank account after the transaction is completed, according to the platform payout process."
-                        } else {
-                            "SafePay Complete! Your payment of ₹$heldAmount has been processed and transaction completed."
-                        }
+                        val completionMsg = "SafePay complete  ·  ${formatPrice(heldAmount.toDouble())}"
                         Surface(
                             color = MaterialTheme.colorScheme.secondaryContainer,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -744,7 +748,7 @@ fun ChatThreadScreen(
                                 error = null
                                 scope.launch {
                                     try {
-                                        MarketplaceRepository.sendMessage(token, listingId, msgToSend, offer)
+                                        MarketplaceRepository.sendMessage(token, listingId, msgToSend, offer, recipientId = peer)
                                         input = ""
                                         offerText = ""
                                         showOffer = false
@@ -801,11 +805,15 @@ fun ChatThreadScreen(
                 .padding(padding)
         ) {
             when {
-                loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = TerritoryAccent)
+                loading -> Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    repeat(6) { index ->
+                        Box(Modifier.align(if (index % 2 == 0) Alignment.Start else Alignment.End)
+                            .fillMaxWidth(if (index % 3 == 0) .52f else .68f).height(52.dp)
+                            .clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceVariant).shimmer())
+                    }
                 }
 
-                messages.isEmpty() -> Column(
+                conversation.isEmpty() -> Column(
                     Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(22.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
                 ) {
@@ -835,7 +843,7 @@ fun ChatThreadScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     val isPaid = escrowStatus in listOf("held", "in_review", "released")
-                    items(messages, key = { it.id }) { msg ->
+                    items(conversation, key = { it.id }) { msg ->
                         val isMine = msg.sender_id == currentUserId
                         ModernMessageBubble(
                             msg = msg,
@@ -848,6 +856,20 @@ fun ChatThreadScreen(
                         )
                     }
                 }
+            }
+        }
+    }
+
+    if (activityOpen) ModalBottomSheet(onDismissRequest = { activityOpen = false }) {
+        LazyColumn(Modifier.fillMaxWidth().navigationBarsPadding(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item {
+                Text("Order activity", style = MaterialTheme.typography.headlineSmall)
+                Text(listingTitle.orEmpty(), style = MaterialTheme.typography.bodyMedium)
+            }
+            items(events, key = { it.id }) { event ->
+                SystemEventCard(rawMessage = event.message, isSeller = isSellerOfListing, createdAt = event.created_at)
             }
         }
     }
@@ -958,25 +980,6 @@ private fun ModernMessageBubble(
     onAcceptOffer: ((String) -> Unit)? = null,
     onRejectOffer: ((String) -> Unit)? = null,
 ) {
-    val isSystemNotice = msg.type == "system" ||
-            msg.message.startsWith("Offer of ", ignoreCase = true) ||
-            msg.message.startsWith("Offer Accepted", ignoreCase = true) ||
-            msg.message.startsWith("SafePay Protection", ignoreCase = true) ||
-            msg.message.startsWith("Delivery Handover", ignoreCase = true) ||
-            msg.message.startsWith("Handover Code Ready", ignoreCase = true) ||
-            msg.message.startsWith("Handover complete", ignoreCase = true) ||
-            msg.message.startsWith("Transaction Completed", ignoreCase = true) ||
-            msg.message.startsWith("Dispute Opened", ignoreCase = true)
-
-    if (isSystemNotice) {
-        SystemEventCard(
-            rawMessage = msg.message,
-            isSeller = isSeller,
-            createdAt = msg.created_at
-        )
-        return
-    }
-
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = if (isMine) Alignment.End else Alignment.Start
@@ -1207,6 +1210,11 @@ private fun ModernMessageBubble(
         }
 
         // Regular Chat Bubble
+        // The offer card already displays the amount. Keep only the sender's note.
+        val note = msg.offer_price?.let { amount ->
+            msg.message.removePrefix("Offer: ₹${amount.toInt()}.").trim()
+        } ?: msg.message
+        if (note.isBlank()) return@Column
         Surface(
             shape = if (isMine) {
                 RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 16.dp, bottomEnd = 4.dp)
@@ -1218,7 +1226,7 @@ private fun ModernMessageBubble(
         ) {
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
                 Text(
-                    text = msg.message,
+                    text = note,
                     style = MaterialTheme.typography.bodyMedium,
                     color = if (isMine) TerritoryAccent else MaterialTheme.colorScheme.onSurface,
                 )

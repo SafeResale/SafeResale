@@ -46,8 +46,9 @@ object MarketplaceRepository {
         pageSize: Int,
         search: String = "",
         sort: String = "newest",
+        area: com.saferesale.app.ui.market.NearbyArea? = null,
     ): ListingsResponse {
-        val result = ApiClient.service.listings(category, page, pageSize, bearer(token), search, sort)
+        val result = ApiClient.service.listings(category, page, pageSize, bearer(token), search, sort, area?.latitude, area?.longitude, area?.radiusKm)
         return result.copy(items = result.items.filter { it.status == "approved" || it.status == "published" })
     }
 

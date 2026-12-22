@@ -3,6 +3,33 @@
 from app.core.listing_status import REQUIRED_ANGLES
 
 
+def repeated_views(images: list[dict]) -> bool:
+    """Flag nearly identical framing across most required views for review."""
+    from pathlib import Path
+    from PIL import Image, ImageChops, ImageStat
+    from app.core.storage import storage
+
+    root = Path(storage.base).resolve()
+    keys = {im.get("angle"): im.get("stored_key") for im in images}
+    views = []
+    for angle in sorted(REQUIRED_ANGLES):
+        key = keys.get(angle)
+        if not key:
+            continue
+        try:
+            path = (root / key).resolve()
+            if not path.is_relative_to(root):
+                continue
+            with Image.open(path) as photo:
+                photo.draft("RGB", (96, 96))
+                views.append(photo.convert("RGB").resize((48, 48)))
+        except (OSError, ValueError, Image.DecompressionBombError):
+            continue
+    # Allow similar side profiles. Require four matches including the reference.
+    return any(sum(max(ImageStat.Stat(ImageChops.difference(ref, view)).rms) <= 5
+                   for view in views) >= 4 for ref in views)
+
+
 def hard_stops(listing: dict, images: list[dict], detections: list[dict], visual_analysis: dict | None = None) -> list[dict]:
     stops = []
     # missing required angles: the six canonical faces are mandatory, the two
@@ -145,7 +172,7 @@ def badge_for(decision_status: str, listing_status: str) -> str:
     if decision_status == "approved" and listing_status == "published":
         return "verified"
     if decision_status == "review":
-        return "review_passed"
+        return "review_pending"
     if listing_status == "inspection_pending":
         return "inspection_pending"
     return "restricted"
@@ -157,6 +184,7 @@ def decide_with_stops(
     detections: list[dict],
     diagnostic: dict | None = None,
     visual_analysis: dict | None = None,
+    similar_views: bool = False,
 ) -> dict:
     from app.services.risk import decide as risk_decide
     from app.services.item_identification import identify_item
@@ -251,7 +279,16 @@ def decide_with_stops(
         actionable_tips.append("Adjust price closer to market value to lower behavioral risk.")
 
     # 3. Diagnostic checks (only applicable to devices)
-    if is_device and (diag.get("score", 0) >= 25 or (diag.get("basis") and diag.get("basis") != ["not_applicable"])):
+    if is_device and (diagnostic or {}).get("report_version") == "2.0":
+        metrics = diagnostic.get("metrics") or {}
+        failed = int(metrics.get("failed", 0))
+        unchecked = int(metrics.get("skipped", 0)) + int(metrics.get("permission_required", 0))
+        if failed:
+            review_reasons.append(f"Hardware checks with issues: {failed}.")
+        if unchecked:
+            review_reasons.append(f"Hardware checks left unconfirmed: {unchecked}.")
+            actionable_tips.append("Complete skipped checks and allow the required permissions.")
+    elif is_device and (diag.get("score", 0) >= 25 or (diag.get("basis") and diag.get("basis") != ["not_applicable"])):
         diag_items = []
         for b in diag.get("basis", []):
             if b == "touch":
@@ -285,6 +322,11 @@ def decide_with_stops(
         if defects:
             review_reasons.append(f"Visual analysis identified potential cosmetic defects: {', '.join(defects)}.")
 
+    if similar_views and base.get("status") != "blocked":
+        base.update(status="review", reason_code="REVIEW_SIMILAR_ANGLES")
+        review_reasons.append("Several required photos appear to show the same view.")
+        actionable_tips.append("Retake each side of the item from a different angle in good light.")
+
     # Device mismatch forces review even if composite risk was somehow low
     if has_device_mismatch:
         base["status"] = "review"
@@ -294,7 +336,7 @@ def decide_with_stops(
         if not review_reasons:
             s = risk.get("adjusted_score", 0)
             review_reasons.append(f"Composite risk score ({s}/100) requires verification review before public listing.")
-        actionable_tips.append("A SafeResale moderator will review and approve your listing shortly.")
+        actionable_tips.append("Your listing stays private until the review is complete.")
         base["review_reasons"] = review_reasons
         base["actionable_tips"] = actionable_tips
         base["reasons"] = [{"code": "review_factor", "level": "warn", "message": r} for r in review_reasons]

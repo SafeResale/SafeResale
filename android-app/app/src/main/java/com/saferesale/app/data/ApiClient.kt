@@ -133,7 +133,9 @@ interface ApiService {
     @GET("catalog/search") suspend fun searchCatalog(@Query("q") q: String, @Query("category") category: String? = null, @Query("limit") limit: Int = 15): Map<String, Any>
     @GET("catalog/{category}/brands") suspend fun catalogBrands(@Path("category") category: String): Map<String, Any>
     @GET("catalog/{category}/brands/{brand}/models") suspend fun catalogModels(@Path("category") category: String, @Path("brand") brand: String): Map<String, Any>
-    @GET("listings") suspend fun listings(@Query("category") category: String?, @Query("page") page: Int, @Query("page_size") pageSize: Int, @Header("Authorization") auth: String, @Query("search") search: String, @Query("sort") sort: String): ListingsResponse
+    @GET("listings") suspend fun listings(@Query("category") category: String?, @Query("page") page: Int, @Query("page_size") pageSize: Int, @Header("Authorization") auth: String, @Query("search") search: String, @Query("sort") sort: String,
+        @Header("Near-Lat") latitude: Double?, @Header("Near-Lng") longitude: Double?,
+        @Query("radius_km") radiusKm: Int?): ListingsResponse
     @GET("listings/my") suspend fun myListings(@Header("Authorization") auth: String): ListingsResponse
     @GET("listings/categories") suspend fun categories(): List<MarketCategory>
     @GET("listings/{id}") suspend fun listing(@Path("id") id: String, @Header("Authorization") auth: String): ListingResponse
@@ -157,7 +159,7 @@ interface ApiService {
     @POST("chat/messages/{id}/accept-offer") suspend fun chatAcceptOffer(@Path("id") id: String, @Header("Authorization") auth: String): Map<String, Any>
     @POST("chat/messages/{id}/reject-offer") suspend fun chatRejectOffer(@Path("id") id: String, @Header("Authorization") auth: String): Map<String, Any>
     @GET("chat") suspend fun chatThreads(@Header("Authorization") auth: String): Map<String, Any>
-    @GET("chat/listings/{id}/messages") suspend fun chatMessages(@Path("id") id: String, @Query("page") page: Int, @Query("page_size") pageSize: Int, @Query("with") withUser: String?, @Header("Authorization") auth: String): Map<String, Any>
+    @GET("chat/listings/{id}/messages?latest=true") suspend fun chatMessages(@Path("id") id: String, @Query("page") page: Int, @Query("page_size") pageSize: Int, @Query("with") withUser: String?, @Header("Authorization") auth: String): Map<String, Any>
     @POST("chat/block/{userId}") suspend fun chatBlock(@Path("userId") userId: String, @Header("Authorization") auth: String): Map<String, Any>
     @POST("chat/block-user/{userId}") suspend fun chatBlockUser(@Path("userId") userId: String, @Header("Authorization") auth: String): Map<String, Any>
     @POST("chat/unblock/{userId}") suspend fun chatUnblock(@Path("userId") userId: String, @Header("Authorization") auth: String): Map<String, Any>

@@ -107,6 +107,7 @@ class MainActivity : ComponentActivity(), PaymentResultWithDataListener {
                 val nav = rememberNavController()
                 val context = LocalContext.current
                 var token by remember { mutableStateOf(TokenStore.access(context)) }
+                val nearby = remember(token) { mutableStateOf<com.saferesale.app.ui.market.NearbyArea?>(null) }
                 val notifPermissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestPermission(),
                     onResult = { }
@@ -162,6 +163,7 @@ class MainActivity : ComponentActivity(), PaymentResultWithDataListener {
                     }
                     composable("main") {
                         MarketMainScreen(
+                            nearby = nearby,
                             onVerifySeller = { nav.navigate("profile_kyc") },
                             token = token,
                             onStartCheck = {
@@ -184,7 +186,7 @@ class MainActivity : ComponentActivity(), PaymentResultWithDataListener {
                                 nav.navigate("auth") { popUpTo(0) { inclusive = true } }
                             },
                             initialCategory = null,
-                            onOpenThread = { id -> nav.navigate("chat/$id") },
+                            onOpenThread = { id, peer -> nav.navigate("chat/$id?peer=$peer") },
                             onDiagnoseDevice = { nav.navigate("diagnose_pair") },
                             onResumeCheck = { id, cat, step ->
                                 val effectiveCat = cat.ifBlank { "mobile" }
@@ -219,6 +221,7 @@ class MainActivity : ComponentActivity(), PaymentResultWithDataListener {
                     ) { back ->
                         val cat = back.arguments?.getString("cat")
                         ExploreScreen(
+                            nearby = nearby,
                             token = token,
                             initialCategory = cat?.ifBlank { null },
                             onBack = { nav.popBackStack() },
@@ -247,11 +250,12 @@ class MainActivity : ComponentActivity(), PaymentResultWithDataListener {
                         )
                     }
                     composable(
-                        "chat/{lid}",
-                        arguments = listOf(navArgument("lid") { type = NavType.StringType }),
+                        "chat/{lid}?peer={peer}",
+                        arguments = listOf(navArgument("lid") { type = NavType.StringType },
+                            navArgument("peer") { type = NavType.StringType; nullable = true; defaultValue = null }),
                     ) { back ->
                         val lid = back.arguments?.getString("lid").orEmpty()
-                        ChatThreadScreen(token = token, listingId = lid, onBack = { nav.popBackStack() })
+                        ChatThreadScreen(token = token, listingId = lid, peer = back.arguments?.getString("peer"), onBack = { nav.popBackStack() })
                     }
                     composable("inspection/{lid}") { back ->
                         val lid = back.arguments?.getString("lid")

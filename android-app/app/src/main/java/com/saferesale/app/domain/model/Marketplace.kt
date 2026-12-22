@@ -1,6 +1,7 @@
 package com.saferesale.app.domain.model
 
 data class MarketListing(
+    val distance_km: Double? = null,
     val _id: String = "",
     val seller_id: String = "",
     val seller_name: String? = null,
