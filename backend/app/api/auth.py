@@ -2,7 +2,8 @@ import secrets
 import time
 from fastapi import APIRouter, HTTPException, Depends, Request
 from pydantic import BaseModel, EmailStr
-from app.core.db import get_db
+from app.core.db import get_db, ensure_kyc_index
+from pymongo.errors import DuplicateKeyError, PyMongoError
 from app.core.security import hash_password, verify_password, create_access_token, create_refresh_token, get_current_user
 from app.core.config import settings
 from app.core.rate_limit import check_rate_limit
@@ -277,7 +278,37 @@ async def submit_kyc(body: KycIn, request: Request, user=Depends(get_current_use
     }
     if body.address:
         update_data["address"] = body.address.strip()
-    await db.users.update_one({"_id": ObjectId(user["sub"])}, {"$set": update_data})
+    # Startup index creation is best-effort. Never approve without the unique constraint.
+    try:
+        await ensure_kyc_index(db.users)
+    except PyMongoError:
+        raise HTTPException(503, detail={"code": "kyc_unavailable", "message": "Seller checks temporarily unavailable"}) from None
+
+    uid = ObjectId(user["sub"])
+    identity = {"kyc_id_type": update_data["kyc_id_type"], "kyc_id_hash": update_data["kyc_id_hash"]}
+    # Existing records can have duplicates. Reserve them without rewriting any owner.
+    # Concurrent new submissions are protected by the partial unique index.
+    if await db.users.find_one({"kyc_id_hash": identity["kyc_id_hash"], "_id": {"$ne": uid}}, {"_id": 1}):
+        raise HTTPException(409, detail={
+            "code": "identity_already_registered",
+            "message": "This ID has already been used by another account.",
+        })
+    update_data["kyc_claim_v2"] = True
+    try:
+        result = await db.users.update_one(
+            {"_id": uid, "$or": [{"kyc_id_hash": None}, identity]},
+            {"$set": update_data},
+        )
+    except DuplicateKeyError:
+        raise HTTPException(409, detail={
+            "code": "identity_already_registered",
+            "message": "This ID has already been used by another account.",
+        }) from None
+    if not result.matched_count:
+        raise HTTPException(403, detail={
+            "code": "identity_change_not_allowed",
+            "message": "Contact support to change your linked identity.",
+        })
     await audit_log(
         action="auth.kyc_submit",
         actor_id=user["sub"],
@@ -288,7 +319,7 @@ async def submit_kyc(body: KycIn, request: Request, user=Depends(get_current_use
         ip=request.client.host if request.client else None,
         request_id=request.headers.get("X-Request-ID"),
     )
-    return {"kyc_status": "submitted", "message": "KYC details submitted successfully"}
+    return {"kyc_status": "approved", "message": "Seller demo completed"}
 
 from app.services.firebase import verify_id_token
 

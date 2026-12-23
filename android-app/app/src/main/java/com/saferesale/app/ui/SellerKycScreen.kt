@@ -150,7 +150,7 @@ fun SellerKycScreen(
                     idTypeMenuOpen = idTypeMenuOpen,
                     onIdTypeMenuToggle = { if (!verifyingOtp) idTypeMenuOpen = it },
                     idNumber = idNumber,
-                    onIdNumberChange = { idNumber = it.filter { c -> c.isLetterOrDigit() }.uppercase() },
+                    onIdNumberChange = { idNumber = it.filter { c -> c.isLetterOrDigit() }.uppercase(); otpError = null },
                     otp = otp,
                     onOtpChange = {
                         otp = it.filter { c -> c.isDigit() }.take(6)
@@ -187,7 +187,13 @@ fun SellerKycScreen(
                                     TokenStore.setKycDone(ctx, verifiedName)
                                     step = 3
                                 } catch (e: Exception) {
-                                    otpError = "Could not save verification. Check your connection and retry."
+                                    if (e is kotlinx.coroutines.CancellationException) throw e
+                                    otpError = when ((e as? retrofit2.HttpException)?.code()) {
+                                        409 -> "This ID has already been used by another account."
+                                        403 -> "Contact support to change your linked ID."
+                                        401 -> "Please sign in again."
+                                        else -> "Could not save verification. Check your connection and retry."
+                                    }
                                 }
                             } else if (otp == "654321") {
                                 otpError = "Couldn't verify: details mismatch"

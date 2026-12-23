@@ -193,7 +193,7 @@ fun HomeScreen(
                             Column(Modifier.weight(1f)) {
                                 Text("Ready for a new owner?", style = MaterialTheme.typography.titleLarge, color = Color.White)
                                 Spacer(Modifier.height(10.dp))
-                                Text("List an item  ↗", style = MaterialTheme.typography.labelLarge, color = BrandLime)
+                                Text("List an item", style = MaterialTheme.typography.labelLarge, color = BrandLime)
                             }
                             GearArt(Modifier.fillMaxWidth(.45f).height(110.dp))
                         }

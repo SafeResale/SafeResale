@@ -198,7 +198,7 @@ fun InboxScreen(
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                         Button(onClick = { if (query.isNotBlank()) query = "" else onStartCheck() },
                             modifier = Modifier.padding(top = 8.dp).heightIn(min = 52.dp)) {
-                            Text(if (query.isNotBlank()) "Clear search" else "Explore listings  ↗")
+                            Text(if (query.isNotBlank()) "Clear search" else "Explore listings")
                         }
                     }
                 }

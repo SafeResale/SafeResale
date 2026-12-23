@@ -217,7 +217,9 @@ fun ChatThreadScreen(
         if (token.isNullOrBlank()) return
         scope.launch {
             try {
-                MarketplaceRepository.acceptOffer(token, messageId)
+                val accepted = MarketplaceRepository.acceptOffer(token, messageId)
+                acceptedOfferPrice = (accepted["accepted_offer_price"] as? Number)?.toDouble()
+                    ?: messages.firstOrNull { it.id == messageId }?.offer_price
                 load()
             } catch (e: Exception) {
                 error = e.message ?: "Failed to accept offer"
@@ -290,6 +292,16 @@ fun ChatThreadScreen(
     }
 
     val isSellerOfListing = currentUserId != null && listingSellerId != null && currentUserId == listingSellerId
+    val offerClosed = acceptedOfferPrice != null || messages.any { it.offer_status == "accepted" } ||
+        escrowStatus in setOf("held", "in_review", "released")
+    val canOffer = !loading && !blocked && !isSellerOfListing && currentUserId != null &&
+        listingSellerId != null && !offerClosed
+    LaunchedEffect(canOffer) {
+        if (!canOffer) {
+            showOffer = false
+            offerText = ""
+        }
+    }
     val defaultRoleName = if (isSellerOfListing) "Buyer" else "Seller"
     val displayName = otherName?.takeIf { it.isNotBlank() && !it.startsWith("Listing #") } ?: defaultRoleName
     val initial = displayName.firstOrNull()?.uppercaseChar()?.toString() ?: "U"
@@ -615,23 +627,12 @@ fun ChatThreadScreen(
                             }
                         }
                     } else if (escrowStatus == "released") {
-                        val completionMsg = "SafePay complete  ·  ${formatPrice(heldAmount.toDouble())}"
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Verified, contentDescription = null, tint = ActivateGreen, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    completionMsg,
-                                    fontWeight = FontWeight.Bold,
-                                    color = ActivateGreen,
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                            }
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.CheckCircle, null, tint = ActivateGreen, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("SafePay complete", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                            Text(formatPrice(heldAmount.toDouble()), style = MaterialTheme.typography.titleMedium)
                         }
                     }
                 }
@@ -664,7 +665,7 @@ fun ChatThreadScreen(
                         )
                     }
 
-                    if (showOffer) {
+                    if (showOffer && canOffer) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = TerritoryAccent.copy(alpha = 0.08f),
@@ -699,7 +700,7 @@ fun ChatThreadScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(
+                        if (canOffer) IconButton(
                             onClick = {
                                 if (showOffer) offerText = ""
                                 showOffer = !showOffer
@@ -737,7 +738,7 @@ fun ChatThreadScreen(
                             onClick = {
                                 val text = input.trim()
                                 if (text.isEmpty() && offerText.isEmpty()) return@Surface
-                                val offer = if (showOffer) offerText.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 } else null
+                                val offer = if (canOffer && showOffer) offerText.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 } else null
                                 if (showOffer && offerText.isNotBlank() && offer == null) {
                                     error = "Enter a valid offer price"
                                     return@Surface
@@ -754,6 +755,12 @@ fun ChatThreadScreen(
                                         showOffer = false
                                         load()
                                     } catch (e: Exception) {
+                                        if (offer != null && (e as? retrofit2.HttpException)?.code() == 409) {
+                                            load()
+                                            error = if (acceptedOfferPrice != null) "An offer has already been accepted."
+                                                else "This offer could not be sent. Check the listing and try again."
+                                            return@launch
+                                        }
                                         val m = e.message ?: "Send failed"
                                         if (m.contains("blocked", ignoreCase = true)) blocked = true
                                         error = m
@@ -842,15 +849,13 @@ fun ChatThreadScreen(
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    val isPaid = escrowStatus in listOf("held", "in_review", "released")
                     items(conversation, key = { it.id }) { msg ->
                         val isMine = msg.sender_id == currentUserId
                         ModernMessageBubble(
                             msg = msg,
                             isMine = isMine,
                             isSeller = isSellerOfListing,
-                            isPaid = isPaid,
-                            onPayOffer = { amt -> payWithSafePay(amt) },
+                            offerClosed = offerClosed,
                             onAcceptOffer = { mid -> acceptOffer(mid) },
                             onRejectOffer = { mid -> rejectOffer(mid) },
                         )
@@ -975,8 +980,7 @@ private fun ModernMessageBubble(
     msg: ChatMessage,
     isMine: Boolean,
     isSeller: Boolean,
-    isPaid: Boolean,
-    onPayOffer: ((Double) -> Unit)? = null,
+    offerClosed: Boolean,
     onAcceptOffer: ((String) -> Unit)? = null,
     onRejectOffer: ((String) -> Unit)? = null,
 ) {
@@ -986,233 +990,39 @@ private fun ModernMessageBubble(
     ) {
         if (msg.offer_price != null) {
             val status = msg.offer_status ?: "pending"
-            val offerPriceInt = msg.offer_price.toInt()
-
-            // Highlighted Offer Card
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = when (status) {
-                    "accepted" -> MaterialTheme.colorScheme.secondaryContainer
-                    "rejected" -> Color(0xFFFEF2F2)
-                    else -> if (isMine) TerritoryAccent.copy(alpha = 0.12f) else ActivateGreen.copy(alpha = 0.12f)
-                },
-                border = BorderStroke(
-                    1.dp,
-                    when (status) {
-                        "accepted" -> MaterialTheme.colorScheme.outlineVariant
-                        "rejected" -> Color(0xFFFCA5A5)
-                        else -> if (isMine) TerritoryAccent.copy(alpha = 0.5f) else ActivateGreen.copy(alpha = 0.5f)
-                    }
-                ),
-                modifier = Modifier
-                    .padding(vertical = 4.dp)
-                    .widthIn(max = 300.dp)
-            ) {
-                Column(Modifier.padding(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Default.LocalOffer,
-                            contentDescription = null,
-                            tint = when (status) {
-                                "accepted" -> ActivateGreen
-                                "rejected" -> MaterialTheme.colorScheme.error
-                                else -> if (isMine) TerritoryAccent else ActivateGreen
-                            },
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                if (isMine) "Offer Sent" else "Offer Received",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isMine) TerritoryAccent else ActivateGreen
-                            )
-                            Text(
-                                "₹$offerPriceInt",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = if (isMine) TerritoryAccent else ActivateGreen
-                            )
+            val pending = status == "pending" && !offerClosed
+            val label = when {
+                status == "accepted" -> "Agreed price"
+                status == "rejected" -> "Declined offer"
+                !pending -> "Previous offer"
+                isMine -> "Your offer"
+                else -> "Buyer offer"
+            }
+            Surface(shape = RoundedCornerShape(18.dp),
+                color = if (pending) BrandInk else MaterialTheme.colorScheme.surfaceVariant,
+                contentColor = if (pending) Color.White else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.widthIn(max = 272.dp)) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(label, style = MaterialTheme.typography.labelMedium)
+                    Text(formatPrice(msg.offer_price), style = MaterialTheme.typography.titleLarge,
+                        color = if (pending) BrandLime else MaterialTheme.colorScheme.onSurface)
+                    if (pending && isSeller && !isMine) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { onAcceptOffer?.invoke(msg.id) },
+                                colors = ButtonDefaults.buttonColors(containerColor = BrandLime, contentColor = BrandInk)) {
+                                Text("Accept")
+                            }
+                            TextButton(onClick = { onRejectOffer?.invoke(msg.id) }) { Text("Decline", color = Color.White) }
                         }
-                    }
-
-                    Spacer(Modifier.height(6.dp))
-
-                    // Context-aware offer states and actions
-                    if (!isMine) {
-                        // Seller viewing Buyer's offer
-                        when (status) {
-                            "accepted" -> {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = Color(0xFFDCFCE7),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = ActivateGreen, modifier = Modifier.size(14.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            if (isPaid) "Offer Accepted · Buyer payment secured in SafePay" else "Offer Accepted — Waiting for buyer payment",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                                        )
-                                    }
-                                }
-                            }
-                            "rejected" -> {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = Color(0xFFFEE2E2),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(Icons.Default.Close, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            "Offer Declined",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.error
-                                        )
-                                    }
-                                }
-                            }
-                            "superseded" -> {
-                                Text(
-                                    "Superseded by newer offer",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            else -> {
-                                // PENDING: Seller sees Accept or Reject buttons
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Button(
-                                        onClick = { onAcceptOffer?.invoke(msg.id) },
-                                        colors = ButtonDefaults.buttonColors(containerColor = TerritoryAccent),
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.weight(1f).height(34.dp),
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                                    ) {
-                                        Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(14.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Accept", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                    }
-
-                                    OutlinedButton(
-                                        onClick = { onRejectOffer?.invoke(msg.id) },
-                                        shape = RoundedCornerShape(12.dp),
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
-                                        modifier = Modifier.weight(1f).height(34.dp),
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                                    ) {
-                                        Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(14.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Decline", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        // Buyer viewing own offer
-                        when (status) {
-                            "accepted" -> {
-                                Column(Modifier.fillMaxWidth()) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = ActivateGreen, modifier = Modifier.size(14.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(
-                                            if (isPaid) "Payment Completed" else "Offer Accepted by Seller!",
-                                            fontWeight = FontWeight.Bold,
-                                            color = ActivateGreen,
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
-                                    }
-                                    if (isPaid) {
-                                        Spacer(Modifier.height(4.dp))
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = Color(0xFFDCFCE7),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Icon(Icons.Default.Shield, contentDescription = null, tint = ActivateGreen, modifier = Modifier.size(14.dp))
-                                                Spacer(Modifier.width(6.dp))
-                                                Text(
-                                                    "₹$offerPriceInt secured in SafePay Escrow",
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = MaterialTheme.colorScheme.onSecondaryContainer
-                                                )
-                                            }
-                                        }
-                                    } else if (onPayOffer != null) {
-                                        Spacer(Modifier.height(6.dp))
-                                        Button(
-                                            onClick = { onPayOffer(msg.offer_price) },
-                                            colors = ButtonDefaults.buttonColors(containerColor = TerritoryAccent),
-                                            shape = RoundedCornerShape(14.dp),
-                                            modifier = Modifier.fillMaxWidth().height(34.dp),
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                                        ) {
-                                            Icon(Icons.Default.Shield, contentDescription = null, modifier = Modifier.size(14.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Pay ₹$offerPriceInt with SafePay", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                        }
-                                    }
-                                }
-                            }
-                            "rejected" -> {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.Close, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(
-                                        "Offer Declined by Seller",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                }
-                            }
-                            "superseded" -> {
-                                Text(
-                                    "Superseded",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            else -> {
-                                Text(
-                                    "Waiting for seller to accept or decline...",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
+                    } else Text(timeAgo(msg.created_at), style = MaterialTheme.typography.labelSmall)
                 }
             }
         }
 
-        // Regular Chat Bubble
         // The offer card already displays the amount. Keep only the sender's note.
         val note = msg.offer_price?.let { amount ->
-            msg.message.removePrefix("Offer: ₹${amount.toInt()}.").trim()
+            msg.message.removePrefix("Offer: ₹$amount.").removePrefix("Offer: ₹${amount.toInt()}.").trim()
         } ?: msg.message
         if (note.isBlank()) return@Column
         Surface(
@@ -1257,59 +1067,23 @@ private fun SystemEventCard(
 ) {
     val info = parseSystemMessage(rawMessage, isSeller)
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 6.dp, horizontal = 12.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = if (info.isSuccess) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-            border = BorderStroke(1.dp, if (info.isSuccess) Color(0xFFBBF7D0) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-            modifier = Modifier.widthIn(max = 340.dp)
-        ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        info.icon,
-                        contentDescription = null,
-                        tint = if (info.isSuccess) ActivateGreen else TerritoryAccent,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        info.title,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = if (info.isSuccess) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
-                    )
-                }
-
-                Spacer(Modifier.height(4.dp))
-
-                Text(
-                    text = info.description,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                    color = if (info.isSuccess) Color(0xFF15803D) else MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    lineHeight = 16.sp
-                )
-
-                Spacer(Modifier.height(4.dp))
-
-                Text(
-                    text = timeAgo(createdAt),
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                )
+    var expanded by remember(rawMessage) { mutableStateOf(false) }
+    Surface(onClick = { expanded = !expanded }, color = Color.Transparent,
+        shape = RoundedCornerShape(14.dp)) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp, horizontal = 6.dp),
+            verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(38.dp).background(if (info.isSuccess) BrandLime else MaterialTheme.colorScheme.surfaceVariant,
+                CircleShape), contentAlignment = Alignment.Center) {
+                Icon(info.icon, null, tint = BrandInk, modifier = Modifier.size(18.dp))
             }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(info.title, style = MaterialTheme.typography.titleSmall)
+                Text(timeAgo(createdAt), style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (expanded) Text(info.description, style = MaterialTheme.typography.bodyMedium)
+            }
+            Text(if (expanded) "Hide" else "Details", style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -1324,14 +1098,14 @@ private fun parseSystemMessage(raw: String, isSeller: Boolean): FormattedSystemM
             if (isSeller) {
                 FormattedSystemMessage(
                     title = "Offer Accepted",
-                    description = "You accepted the offer of $amtStr. Waiting for the buyer to complete payment.",
+                    description = "You accepted the buyer’s offer of $amtStr.",
                     icon = Icons.Default.CheckCircle,
                     isSuccess = true
                 )
             } else {
                 FormattedSystemMessage(
                     title = "Offer Accepted",
-                    description = "Your offer of $amtStr was accepted by the seller. Proceed to payment with SafePay to reserve the item.",
+                    description = "The seller accepted your offer of $amtStr.",
                     icon = Icons.Default.CheckCircle,
                     isSuccess = true
                 )
