@@ -115,6 +115,13 @@ fun NewCheckScreen(
     var rcLookupError by remember { mutableStateOf<String?>(null) }
     var lastLookedUpPlate by remember { mutableStateOf("") }
 
+    fun clearVehicleAutofill() {
+        val previous = rcAnalysis ?: return
+        if (title == previous["suggested_title"] || (previous["suggested_title"] as? String).isNullOrBlank() && title == "$brand $model") title = ""
+        if (brand == previous["suggested_brand"]) brand = ""
+        if (model == previous["suggested_model"]) model = ""
+    }
+
     fun lookupVehicleRc(plate: String) {
         val clean = plate.filter { it.isLetterOrDigit() }.uppercase()
         if (clean.length < 5) {
@@ -503,6 +510,7 @@ fun NewCheckScreen(
                                     .border(BorderStroke(1.5.dp, border), RoundedCornerShape(18.dp))
                                     .clickable(enabled = !busy) {
                                         if (category != c) {
+                                            clearVehicleAutofill()
                                             category = c
                                             registrationNo = ""
                                             lastLookedUpPlate = ""
@@ -592,7 +600,7 @@ fun NewCheckScreen(
                                         )
                                         Spacer(Modifier.width(8.dp))
                                         Text(
-                                            "Vehicle Registration & RC",
+                                            "Vehicle registration",
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold,
                                             color = TerritoryAccent
@@ -617,7 +625,7 @@ fun NewCheckScreen(
                                                 )
                                                 Spacer(Modifier.width(4.dp))
                                                 Text(
-                                                    "Parivahan Verified",
+                                                    "RC found",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = FontWeight.Bold,
                                                     color = Color(0xFF047857)
@@ -628,7 +636,7 @@ fun NewCheckScreen(
                                 }
 
                                 Text(
-                                    "Enter vehicle plate number to auto-populate brand, model, and Parivahan government registration details.",
+                                    "Enter the plate number to check the RC and pending challans.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -641,31 +649,19 @@ fun NewCheckScreen(
                                     OutlinedTextField(
                                         value = registrationNo,
                                         onValueChange = { input ->
-                                            rcData = null
-                                            rcAnalysis = null
-                                            rcLookupError = null
-                                            lastLookedUpPlate = ""
-                                            registrationNo = input.filter { it.isLetterOrDigit() }.uppercase()
-                                        },
-                                        label = { Text("Registration Plate *") },
-                                        placeholder = { Text(if (category == "bike") "e.g. KA03HY9449" else "e.g. KA03AB1234") },
-                                        singleLine = true,
-                                        leadingIcon = {
-                                            Icon(
-                                                if (category == "bike") Icons.Filled.TwoWheeler else Icons.Filled.DirectionsCar,
-                                                contentDescription = null,
-                                                tint = TerritoryAccent
-                                            )
-                                        },
-                                        trailingIcon = {
-                                            if (rcLoading) {
-                                                CircularProgressIndicator(
-                                                    modifier = Modifier.size(18.dp),
-                                                    strokeWidth = 2.dp,
-                                                    color = TerritoryAccent
-                                                )
+                                            val plate = input.filter { it.isLetterOrDigit() }.uppercase()
+                                            if (plate != registrationNo) {
+                                                clearVehicleAutofill()
+                                                rcData = null
+                                                rcAnalysis = null
+                                                rcLookupError = null
+                                                lastLookedUpPlate = ""
+                                                registrationNo = plate
                                             }
                                         },
+                                        label = { Text("RC number *") },
+                                        placeholder = { Text(if (category == "bike") "e.g. KA03HY9449" else "e.g. KA03AB1234") },
+                                        singleLine = true,
                                         modifier = Modifier.weight(1f),
                                         shape = RoundedCornerShape(16.dp)
                                     )
@@ -677,15 +673,8 @@ fun NewCheckScreen(
                                         colors = ButtonDefaults.buttonColors(containerColor = TerritoryAccent),
                                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp)
                                     ) {
-                                        Icon(
-                                            Icons.Filled.Search,
-                                            contentDescription = "Fetch RC Details",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(Modifier.width(6.dp))
                                         Text(
-                                            "Fetch RC",
+                                            if (rcLoading) "Checking..." else "Check RC",
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold,
                                             color = Color.White
@@ -722,16 +711,15 @@ fun NewCheckScreen(
                                 if (rcAnalysis != null) {
                                     val sugBrand = rcAnalysis?.get("suggested_brand") as? String ?: brand
                                     val sugModel = rcAnalysis?.get("suggested_model") as? String ?: model
-                                    val ownerMasked = rcAnalysis?.get("masked_owner_name") as? String ?: "Verified Owner"
-                                    val ownerSerial = rcAnalysis?.get("owner_serial") as? String ?: "1st Owner"
+                                    val ownerSerial = rcAnalysis?.get("owner_serial") as? String ?: "Unavailable"
                                     val regCity = rcAnalysis?.get("registered_city") as? String ?: "RTO Record"
                                     val regRto = rcAnalysis?.get("registered_rto") as? String ?: ""
-                                    val fuelType = rcAnalysis?.get("fuel_type") as? String ?: "PETROL"
+                                    val fuelType = rcAnalysis?.get("fuel_type") as? String ?: "Unavailable"
                                     val fitnessUpto = rcAnalysis?.get("fitness_upto") as? String
                                     val insuranceUpto = rcAnalysis?.get("insurance_upto") as? String
-                                    val isFitValid = rcAnalysis?.get("fitness_valid") as? Boolean ?: true
-                                    val isInsValid = rcAnalysis?.get("insurance_valid") as? Boolean ?: true
-                                    val trustScore = (rcAnalysis?.get("trust_score") as? Number)?.toInt() ?: 85
+                                    val isFitValid = rcAnalysis?.get("fitness_valid") as? Boolean
+                                    val isInsValid = rcAnalysis?.get("insurance_valid") as? Boolean
+                                    val trustScore = (rcAnalysis?.get("trust_score") as? Number)?.toInt()
                                     val suggestInspector = rcAnalysis?.get("suggest_inspector") as? Boolean ?: false
                                     val inspectorReason = rcAnalysis?.get("inspector_recommendation_reason") as? String
                                     val overallSummary = rcAnalysis?.get("overall_summary") as? String
@@ -753,7 +741,7 @@ fun NewCheckScreen(
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Column {
+                                                Column(Modifier.weight(1f)) {
                                                     Text(
                                                         "$sugBrand $sugModel",
                                                         style = MaterialTheme.typography.titleSmall,
@@ -766,12 +754,12 @@ fun NewCheckScreen(
                                                     )
                                                 }
 
-                                                Surface(
+                                                if (trustScore != null) Surface(
                                                     shape = RoundedCornerShape(8.dp),
                                                     color = TerritoryAccent.copy(alpha = 0.12f)
                                                 ) {
                                                     Text(
-                                                        "AI Score: $trustScore/100",
+                                                        "RC score $trustScore/100",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         fontWeight = FontWeight.Bold,
                                                         color = TerritoryAccent,
@@ -785,7 +773,7 @@ fun NewCheckScreen(
                                             Row(modifier = Modifier.fillMaxWidth()) {
                                                 Column(modifier = Modifier.weight(1f)) {
                                                     Text("Owner", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                    Text("$ownerMasked ($ownerSerial)", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                                    Text(ownerSerial, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                                                 }
                                                 Column(modifier = Modifier.weight(1f)) {
                                                     Text("Registered RTO", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -801,10 +789,10 @@ fun NewCheckScreen(
                                                 Column(modifier = Modifier.weight(1f)) {
                                                     Text("Road Fitness", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                                     Text(
-                                                        if (isFitValid) "Valid (${fitnessUpto ?: "OK"})" else "Expired (${fitnessUpto ?: "N/A"})",
+                                                        vehicleValidity(isFitValid, fitnessUpto),
                                                         style = MaterialTheme.typography.bodySmall,
                                                         fontWeight = FontWeight.SemiBold,
-                                                        color = if (isFitValid) Color(0xFF047857) else MaterialTheme.colorScheme.error
+                                                        color = if (isFitValid == false && !fitnessUpto.isNullOrBlank()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
                                                     )
                                                 }
                                             }
@@ -813,10 +801,10 @@ fun NewCheckScreen(
                                                 Column(modifier = Modifier.weight(1f)) {
                                                     Text("Insurance Policy", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                                     Text(
-                                                        if (isInsValid) "Active (${insuranceUpto ?: "OK"})" else "Expired / Inactive",
+                                                        vehicleValidity(isInsValid, insuranceUpto),
                                                         style = MaterialTheme.typography.bodySmall,
                                                         fontWeight = FontWeight.SemiBold,
-                                                        color = if (isInsValid) Color(0xFF047857) else MaterialTheme.colorScheme.error
+                                                        color = if (isInsValid == false && !insuranceUpto.isNullOrBlank()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
                                                     )
                                                 }
                                             }
@@ -1621,5 +1609,14 @@ internal fun challanSummary(summary: Map<*, *>?): String {
     val count = summary?.get("count") as? Number
     if (summary?.get("status") != "available" || count == null || amount == null)
         return "Challan details unavailable"
-    return "Pending challans  ·  ${count.toInt()}  ·  ${com.saferesale.app.ui.market.formatPrice(amount.toDouble())}"
+    val price = com.saferesale.app.ui.market.formatPrice(amount.toDouble())
+    val pending = count.toInt()
+    if (pending == 0 && amount.toDouble() == 0.0) return "No pending challans  \u00b7  $price"
+    val label = if (pending == 1) "challan" else "challans"
+    return "$pending pending $label  \u00b7  $price"
+}
+
+internal fun vehicleValidity(valid: Boolean?, date: String?): String {
+    if (date.isNullOrBlank() || valid == null) return "Unavailable"
+    return if (valid) "Valid until $date" else "Expired $date"
 }
