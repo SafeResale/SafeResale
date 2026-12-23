@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Devices
@@ -67,6 +68,13 @@ fun ProfileScreen(
     var editing by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var showLogoutDialog by remember { mutableStateOf(false) }
+
+    var bankOpen by remember(token) { mutableStateOf(false) }
+    var bankLabel by remember(token) { mutableStateOf("Bank details and sale history") }
+    if (bankOpen) {
+        BankPayoutScreen(token, onVerifySeller, { bankOpen = false }) { bankLabel = it }
+        return
+    }
 
     val cachedKycName = remember { TokenStore.getKycName(ctx) }
     var isKycDone by remember(token) { mutableStateOf(false) }
@@ -178,6 +186,14 @@ fun ProfileScreen(
                             if (isKycDone) scope.launch { snackbarHostState.showSnackbar("DigiLocker demo completed") }
                             else onVerifySeller()
                         }
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                    ModernMenuTile(
+                        icon = Icons.Default.AccountBalance,
+                        title = "Bank Account & Payouts",
+                        subtitle = bankLabel,
+                        tint = TerritoryAccent,
+                        onClick = { bankOpen = true }
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                     ModernMenuTile(

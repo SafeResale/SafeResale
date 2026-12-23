@@ -22,9 +22,9 @@ db.inspections.update_one(
         "timeline": [
             {"status": "requested", "label": "Requested", "timestamp": now - 7200},
             {"status": "assigned", "label": "Inspector Assigned", "description": "Certified Inspector Rahul accepted job", "timestamp": now - 5400},
-            {"status": "travelling", "label": "En Route 🛵", "description": "Inspector is on the way to Indiranagar", "timestamp": now - 3600},
-            {"status": "arrived", "label": "Arrived 📍", "description": "Inspector arrived at seller location", "timestamp": now - 1800},
-            {"status": "in_progress", "label": "Testing in Progress ⚙️", "description": "Hardware bench & AI diagnostic underway", "timestamp": now}
+            {"status": "travelling", "label": "En Route", "description": "Inspector is on the way to Indiranagar", "timestamp": now - 3600},
+            {"status": "arrived", "label": "Arrived", "description": "Inspector arrived at seller location", "timestamp": now - 1800},
+            {"status": "in_progress", "label": "Testing in Progress", "description": "Hardware bench & AI diagnostic underway", "timestamp": now}
         ],
         "findings": {
             "overall_condition": "good",
@@ -74,7 +74,7 @@ db.inspections.update_one(
             {"status": "travelling", "label": "En Route", "timestamp": now - 50000},
             {"status": "arrived", "label": "Arrived", "timestamp": now - 20000},
             {"status": "in_progress", "label": "Testing", "timestamp": now - 10000},
-            {"status": "completed", "label": "Verified & Certified ✅", "description": "AI Certificate generated with score 92.5", "timestamp": now - 3600}
+            {"status": "completed", "label": "Verified & Certified", "description": "AI Certificate generated with score 92.5", "timestamp": now - 3600}
         ],
         "findings": {
             "overall_condition": "excellent",

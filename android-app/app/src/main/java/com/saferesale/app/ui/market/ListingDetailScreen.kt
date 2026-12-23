@@ -119,6 +119,7 @@ fun ListingDetailScreen(
     var escrowOrder by remember { mutableStateOf<Map<String, Any>?>(null) }
     var escrowLoading by remember { mutableStateOf(false) }
     var escrowActionMsg by remember { mutableStateOf<String?>(null) }
+    if (escrowActionMsg == UPDATE_CHECKOUT) CheckoutUpdateDialog { escrowActionMsg = null }
     var showBuyModal by remember { mutableStateOf(false) }
     var showDisputeModal by remember { mutableStateOf(false) }
     var disputeReason by remember { mutableStateOf("Defective hardware / not as described") }
@@ -176,7 +177,7 @@ fun ListingDetailScreen(
                 )
             } catch (e: Exception) {
                 escrowLoading = false
-                escrowActionMsg = e.message ?: "Failed to initiate escrow checkout"
+                escrowActionMsg = demoCheckoutError(e)
             }
         }
     }
@@ -255,7 +256,10 @@ fun ListingDetailScreen(
                                     )
                                 }
                                 Text(
-                                    if (isBuyer) "₹$escrowAmount is locked safely in Escrow. Physical handover and 6-digit Delivery OTP verification takes place in Chat."
+                                    if (escrowOrder?.get("handover_at") != null) {
+                                        if (isBuyer) "Payment held. Review the item in Chat to release the test payout or report a problem."
+                                        else "Handover recorded. Payment stays in escrow until the buyer reviews the item."
+                                    } else if (isBuyer) "₹$escrowAmount is locked safely in Escrow. Physical handover and 6-digit Delivery OTP verification takes place in Chat."
                                     else "Buyer has paid ₹$escrowAmount into Escrow. Please coordinate handover with the buyer in Chat.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color(0xFF166534),
@@ -284,7 +288,7 @@ fun ListingDetailScreen(
                                     ) {
                                         Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(6.dp))
-                                        Text("Handover in Chat", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                        Text(if (escrowOrder?.get("handover_at") != null) "Open Chat" else "Handover in Chat", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                     }
                                 }
                             }
@@ -317,7 +321,7 @@ fun ListingDetailScreen(
                                 Spacer(Modifier.width(8.dp))
                                 Column {
                                     Text("SafePay Handover Completed", fontWeight = FontWeight.Bold, color = Color(0xFF166534))
-                                    Text("Payment has been released to the seller.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF15803D))
+                                    Text("Demo order complete. No money was transferred.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF15803D))
                                 }
                             }
                         }
@@ -679,7 +683,7 @@ fun ListingDetailScreen(
                     } else {
                         Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Pay ₹${price.toInt()} with Razorpay", fontWeight = FontWeight.Bold)
+                        Text("Pay ₹${price.toInt()} in test mode", fontWeight = FontWeight.Bold)
                     }
                 }
             },

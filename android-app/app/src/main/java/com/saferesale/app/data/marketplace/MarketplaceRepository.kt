@@ -266,21 +266,20 @@ object MarketplaceRepository {
     suspend fun verifyEscrowPayment(token: String?, escrowId: String, paymentId: String, orderId: String, signature: String): Map<String, Any> =
         ApiClient.service.verifyEscrowPayment(escrowId, VerifyPaymentReq(paymentId, orderId, signature), bearer(token))
 
-    suspend fun confirmEscrowReceived(token: String?, escrowId: String): Map<String, Any> =
-        ApiClient.service.confirmEscrowReceived(escrowId, bearer(token))
+    suspend fun confirmEscrowReceived(token: String?, escrowId: String, rating: Int, comment: String): Map<String, Any> =
+        ApiClient.service.confirmEscrowReceived(escrowId, mapOf("rating" to rating, "comment" to comment), bearer(token))
 
     suspend fun disputeEscrow(token: String?, escrowId: String, reason: String, details: String? = null): Map<String, Any> =
         ApiClient.service.disputeEscrow(escrowId, DisputeReq(reason, details), bearer(token))
 
     @Suppress("UNCHECKED_CAST")
-    suspend fun getListingEscrow(token: String?, listingId: String): Map<String, Any>? {
-        return try {
-            val res = ApiClient.service.getListingEscrow(listingId, bearer(token))
-            res["escrow"] as? Map<String, Any>
-        } catch (e: Exception) {
-            null
-        }
+    suspend fun fetchListingEscrow(token: String?, listingId: String): Map<String, Any>? {
+        val res = ApiClient.service.getListingEscrow(listingId, bearer(token))
+        return res["escrow"] as? Map<String, Any>
     }
+
+    suspend fun getListingEscrow(token: String?, listingId: String): Map<String, Any>? =
+        runCatching { fetchListingEscrow(token, listingId) }.getOrNull()
 
     @Suppress("UNCHECKED_CAST")
     suspend fun getMyOrders(token: String?): List<Map<String, Any>> {

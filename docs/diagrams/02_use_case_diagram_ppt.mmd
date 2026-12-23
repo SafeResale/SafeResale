@@ -1,0 +1,118 @@
+flowchart LR
+    %% ==========================================
+    %% ACTORS (left column)
+    %% ==========================================
+    subgraph Actors ["👥 Actors"]
+        direction TB
+        SELLER[("Seller")]
+        BUYER[("Buyer")]
+        ADMIN[("Admin")]
+        INSPECTOR[("Inspector")]
+    end
+
+    %% ==========================================
+    %% USE CASES (flowing right)
+    %% ==========================================
+
+    %% Auth
+    subgraph Auth ["🔐 Auth"]
+        REGISTER(("Register"))
+        LOGIN(("Login"))
+        VERIFY(("Verify OTP"))
+    end
+
+    %% Listing
+    subgraph Listing ["📦 Listing"]
+        DRAFT(("Create Draft"))
+        CAPTURE(("Capture Photos"))
+        SUBMIT(("Submit Listing"))
+    end
+
+    %% Verification
+    subgraph Verification ["🤖 AI Verification"]
+        VISION(("Defect + Condition"))
+        DIAG(("Device Diagnostics"))
+        RISK(("Risk Score"))
+        DECISION(("Approve/Review/Block"))
+    end
+
+    %% Buyer
+    subgraph Buyer ["🛒 Buyer"]
+        BROWSE(("Browse / Search"))
+        DETAIL(("View Listing"))
+        REPORT(("Report & Badge"))
+        CHAT(("Chat / Offer"))
+    end
+
+    %% Admin
+    subgraph Admin ["👮 Admin"]
+        FLAGGED(("View Flagged"))
+        REVIEW(("Review Listing"))
+        AUDIT(("Audit Logs"))
+    end
+
+    %% Inspector
+    subgraph Inspector ["🔍 Inspector"]
+        ACCEPT(("Accept Inspection"))
+        SUBMIT_RES(("Submit Result"))
+    end
+
+    %% ==========================================
+    %% ACTOR → USE CASE
+    %% ==========================================
+    SELLER --- REGISTER
+    SELLER --- LOGIN
+    SELLER --- DRAFT
+    SELLER --- CAPTURE
+    SELLER --- SUBMIT
+
+    BUYER --- REGISTER
+    BUYER --- LOGIN
+    BUYER --- BROWSE
+    BUYER --- DETAIL
+    BUYER --- REPORT
+    BUYER --- CHAT
+
+    ADMIN --- FLAGGED
+    ADMIN --- REVIEW
+    ADMIN --- AUDIT
+
+    INSPECTOR --- ACCEPT
+    INSPECTOR --- SUBMIT_RES
+
+    %% ==========================================
+    %% USE CASE → USE CASE
+    %% ==========================================
+    REGISTER -.->|include| VERIFY
+    DRAFT -.->|include| CAPTURE
+    CAPTURE -.->|include| SUBMIT
+    SUBMIT -.->|include| VISION
+    VISION -.->|include| DIAG
+    DIAG -.->|include| RISK
+    RISK -.->|include| DECISION
+
+    BROWSE -.->|include| DETAIL
+    DETAIL -.->|include| REPORT
+
+    FLAGGED -.->|include| REVIEW
+    ACCEPT -.->|include| SUBMIT_RES
+
+    %% ==========================================
+    %% STYLING - PPT friendly
+    %% ==========================================
+    classDef actor fill:#051217,stroke:#BDF64A,color:#fff,stroke-width:2px,font-size:13px;
+    classDef usecase fill:#fff,stroke:#051217,color:#051217,stroke-width:1px,font-size:11px;
+    classDef auth fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20;
+    classDef listing fill:#e3f2fd,stroke:#1565c0,color:#0d47a1;
+    classDef verification fill:#fff3e0,stroke:#ef6c00,color:#e65100;
+    classDef buyer fill:#f3e5f5,stroke:#7b1fa2,color:#4a148c;
+    classDef admin fill:#ffebee,stroke:#c62828,color:#b71c1c;
+    classDef inspector fill:#e0f2f1,stroke:#00695c,color:#004d40;
+
+    class SELLER,BUYER,ADMIN,INSPECTOR actor;
+    class REGISTER,LOGIN,VERIFY auth;
+    class DRAFT,CAPTURE,SUBMIT listing;
+    class VISION,DIAG,RISK,DECISION verification;
+    class BROWSE,DETAIL,REPORT,CHAT buyer;
+    class FLAGGED,REVIEW,AUDIT admin;
+    class ACCEPT,SUBMIT_RES inspector;

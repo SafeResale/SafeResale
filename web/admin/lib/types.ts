@@ -160,6 +160,7 @@ export interface ContentItem {
 }
 
 export interface EscrowRow {
+  demo_payout?: { bank: string; last4: string; status: string; net: number; fee: number };
   _id: string;
   listing_id?: string;
   buyer_id?: string;

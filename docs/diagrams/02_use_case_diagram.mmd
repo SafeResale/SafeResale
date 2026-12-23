@@ -1,0 +1,169 @@
+flowchart TD
+    %% Actor subgraphs (left = primary, right = secondary)
+    subgraph PrimaryActors ["👥 Primary Actors (Left)"]
+        direction TB
+        SELLER[("Seller")]
+        BUYER[("Buyer")]
+    end
+
+    subgraph SecondaryActors ["🏢 Secondary / System Actors (Right)"]
+        direction TB
+        ADMIN[("Admin")]
+        INSPECTOR[("Inspector")]
+        FIREBASE[("Firebase Auth")]
+        MAILER[("Dev Mailer")]
+        AISYS[("AI/ML Vision")]
+        RISK[("Risk Engine")]
+    end
+
+    %% Authentication
+    subgraph Auth ["Authentication"]
+        REGISTER(("Register / Sign Up"))
+        VERIFY(("Verify Email / Phone OTP"))
+        LOGIN(("Log In / Log Out"))
+        PROFILE(("Manage Profile"))
+        SELLER_VERIFY(("Request Seller Verification"))
+    end
+
+    %% Listing Creation
+    subgraph Listing ["Listing Creation"]
+        DRAFT(("Create Listing Draft"))
+        EDIT(("Edit / Resume Draft"))
+        PRICE(("Set Price & Attributes"))
+        CAPTURE(("Capture Photos 6+2 angles"))
+        QUALITY(("On-Device Quality Checks"))
+        UPLOAD(("Upload Images SHA-256"))
+        SUBMIT(("Submit Listing for Verification"))
+    end
+
+    %% Verification Pipeline
+    subgraph Verification ["Verification Pipeline"]
+        VISION(("Run Vision: Defect + Condition"))
+        DIAG(("Run Device Diagnostics"))
+        ANOMALY(("Run Anomaly Detection"))
+        RISK_CALC(("Compute Risk Score 0-100"))
+        DECISION(("Decision Engine Approve/Review/Block"))
+        AUTH_GATE(("AI-Generated Image Gate"))
+    end
+
+    %% Buyer Experience
+    subgraph BuyerExp ["Buyer Experience"]
+        BROWSE(("Browse / Search / Filter"))
+        DETAIL(("View Listing Detail"))
+        REPORT(("View Verification Report & Badge"))
+        FAV(("Add to Favorites"))
+        CHAT(("Chat with Seller"))
+        OFFER(("Send Price Offer"))
+        REPORT_LIST(("Report Listing / Review"))
+        REVIEW(("Leave Verified Transaction Review"))
+    end
+
+    %% Admin
+    subgraph AdminMod ["Admin Moderation"]
+        FLAGGED(("View Flagged / High-Risk"))
+        EVIDENCE(("View Full Evidence"))
+        REVIEW_LIST(("Review Listing"))
+        SUSPEND(("Suspend Seller"))
+        REQ_INSPECTION(("Request Inspection"))
+        AUDIT(("View / Export Audit Logs"))
+        MODELS(("View Model Versions & Metrics"))
+    end
+
+    %% Inspector
+    subgraph InspWorkflow ["Inspector Workflow"]
+        ACCEPT(("Accept Inspection"))
+        UPLOAD_EV(("Upload Inspection Evidence"))
+        SUBMIT_RES(("Submit Inspection Result"))
+        RESCORE(("Trigger Re-scoring"))
+    end
+
+    %% Actor → UseCase connections (solid lines, no arrowheads)
+    SELLER --- REGISTER
+    SELLER --- LOGIN
+    SELLER --- PROFILE
+    SELLER --- DRAFT
+    SELLER --- EDIT
+    SELLER --- PRICE
+    SELLER --- CAPTURE
+    SELLER --- QUALITY
+    SELLER --- UPLOAD
+    SELLER --- SUBMIT
+    SELLER --- SELLER_VERIFY
+    SELLER --- CHAT
+    SELLER --- OFFER
+    SELLER --- DETAIL
+
+    BUYER --- REGISTER
+    BUYER --- LOGIN
+    BUYER --- PROFILE
+    BUYER --- BROWSE
+    BUYER --- DETAIL
+    BUYER --- REPORT
+    BUYER --- FAV
+    BUYER --- CHAT
+    BUYER --- OFFER
+    BUYER --- REPORT_LIST
+    BUYER --- REVIEW
+
+    ADMIN --- FLAGGED
+    ADMIN --- EVIDENCE
+    ADMIN --- REVIEW_LIST
+    ADMIN --- SUSPEND
+    ADMIN --- REQ_INSPECTION
+    ADMIN --- AUDIT
+    ADMIN --- MODELS
+
+    INSPECTOR --- ACCEPT
+    INSPECTOR --- UPLOAD_EV
+    INSPECTOR --- SUBMIT_RES
+    INSPECTOR --- RESCORE
+
+    FIREBASE -.->|include| LOGIN
+    MAILER -.->|include| VERIFY
+    FIREBASE -.->|include| SELLER_VERIFY
+    AISYS -.->|include| VISION
+    RISK -.->|include| RISK_CALC
+
+    %% UseCase → UseCase relationships (dashed with <<include>> / <<extend>>)
+    REGISTER -.->|include| VERIFY
+    LOGIN -.->|include| PROFILE
+    DRAFT -.->|include| EDIT
+    EDIT -.->|include| PRICE
+    PRICE -.->|include| CAPTURE
+    CAPTURE -.->|include| QUALITY
+    QUALITY -.->|include| UPLOAD
+    UPLOAD -.->|include| SUBMIT
+    SUBMIT -.->|include| VISION
+    VISION -.->|include| DIAG
+    DIAG -.->|include| ANOMALY
+    ANOMALY -.->|include| RISK_CALC
+    RISK_CALC -.->|include| DECISION
+    DECISION -.->|include| AUTH_GATE
+
+    BROWSE -.->|include| DETAIL
+    DETAIL -.->|include| REPORT
+    DETAIL -.->|extend| FAV
+    DETAIL -.->|extend| CHAT
+    DETAIL -.->|extend| OFFER
+    DETAIL -.->|extend| REPORT_LIST
+    REVIEW -.->|include| OFFER
+
+    FLAGGED -.->|include| EVIDENCE
+    EVIDENCE -.->|include| REVIEW_LIST
+    REVIEW_LIST -.->|extend| SUSPEND
+    REVIEW_LIST -.->|extend| REQ_INSPECTION
+
+    REQ_INSPECTION -.->|include| ACCEPT
+    ACCEPT -.->|include| UPLOAD_EV
+    UPLOAD_EV -.->|include| SUBMIT_RES
+    SUBMIT_RES -.->|include| RESCORE
+
+    %% Styling
+    classDef primaryActor fill:#051217,stroke:#BDF64A,color:#fff,stroke-width:2px;
+    classDef secondaryActor fill:#101C21,stroke:#F59E0B,color:#fff,stroke-width:2px;
+    classDef systemActor fill:#333,stroke:#666,color:#fff,stroke-width:1px;
+    classDef usecase fill:#fff,stroke:#051217,color:#051217,stroke-width:1px;
+
+    class SELLER,BUYER primaryActor;
+    class ADMIN,INSPECTOR secondaryActor;
+    class FIREBASE,MAILER,AISYS,RISK systemActor;

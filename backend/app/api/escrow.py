@@ -6,11 +6,13 @@ from typing import Optional
 from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from pymongo.errors import DuplicateKeyError
 
 from app.core.config import settings
 from app.core.listing_status import available_to_buyers
 from app.core.db import get_db
+from app.api.payouts import destination, snapshot, transition, expire_checkouts, CHECKOUT_TTL
 from app.core.security import get_current_user, require_role
 
 # Admin router (existing backward-compatible admin surface)
@@ -19,7 +21,8 @@ router = APIRouter(prefix="/admin/escrows", tags=["admin", "escrow"])
 # Buyer/Seller user-facing router
 buyer_router = APIRouter(prefix="/escrow", tags=["escrow"])
 
-ESCROW_STATUSES = ("pending", "held", "in_review", "released", "refunded")
+MIN_CHECKOUT_VERSION = 2
+ESCROW_STATUSES = ("expired", "pending", "held", "in_review", "released", "refunded")
 
 TRANSITIONS = {
     "pending": ("held", "refunded"),
@@ -69,6 +72,9 @@ def _public(doc: dict, for_user_id: str | None = None, is_admin: bool = False) -
     # Protect OTP: Only the buyer (who generates and gives it) or admin sees it
     if not is_admin and for_user_id and str(doc.get("buyer_id")) != for_user_id:
         out.pop("delivery_otp", None)
+    if not is_admin:
+        out.pop("demo_payout", None)
+        out.pop("route_payout", None)
     return out
 
 
@@ -112,6 +118,7 @@ async def list_escrows(
     if status:
         _must_be(status)
     db = get_db()
+    await expire_checkouts(db, {})
     q: dict = {"status": status} if status else {}
     total = await db.escrows.count_documents(q)
     docs = (
@@ -160,6 +167,8 @@ async def _transition(escrow_id: str, action: str, user) -> dict:
 
     # If action is refund and Razorpay was used, attempt Razorpay refund
     if action == "refund" and doc.get("razorpay_payment_id"):
+        if (doc.get("demo_payout") or doc.get("route_payout")) and not settings.razorpay_key_id.startswith("rzp_test_"):
+            raise HTTPException(503, "Demo refunds require test mode")
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
                 rzp_resp = await client.post(
@@ -169,8 +178,10 @@ async def _transition(escrow_id: str, action: str, user) -> dict:
                 )
                 if rzp_resp.status_code == 200:
                     doc["razorpay_refund_id"] = rzp_resp.json().get("id")
-        except Exception as e:
-            print(f"[escrow] Razorpay refund API warning: {e}")
+        except (httpx.HTTPError, ValueError):
+            raise HTTPException(502, "Refund unconfirmed. Reconcile with Razorpay before retrying.") from None
+        if not doc.get("razorpay_refund_id"):
+            raise HTTPException(502, "Refund was not accepted by Razorpay")
 
     update_fields = {
         "status": nxt,
@@ -180,7 +191,9 @@ async def _transition(escrow_id: str, action: str, user) -> dict:
     if doc.get("razorpay_refund_id"):
         update_fields["razorpay_refund_id"] = doc["razorpay_refund_id"]
 
-    await db.escrows.update_one({"_id": doc["_id"]}, {"$set": update_fields})
+    await transition(db, doc, nxt, update_fields)
+    if nxt == "released":
+        await db.listings.update_one({"_id": doc["listing_id"]}, {"$set": {"status": "sold", "updated_at": now}})
     await db.escrow_transitions.insert_one(
         {"escrow_id": doc["_id"], "from_status": doc["status"], "to_status": nxt, "action": action,
          "actor_id": ObjectId(user["sub"]), "actor_role": "admin", "created_at": now}
@@ -223,6 +236,7 @@ async def refund(escrow_id: str, user=Depends(require_role("admin"))):
 class CreateEscrowIn(BaseModel):
     listing_id: str
     offer_price: Optional[float] = None
+    app_version_code: int = Field(default=0, strict=True)
 
 
 class VerifyPaymentIn(BaseModel):
@@ -240,9 +254,18 @@ class DisputeIn(BaseModel):
     details: Optional[str] = ""
 
 
+def checkout_response(doc):
+    return {"escrow_id": str(doc["_id"]), "listing_id": str(doc["listing_id"]),
+            "listing_title": doc["listing_title"], "amount": doc["amount"], "currency": "INR",
+            "razorpay_order_id": doc["razorpay_order_id"], "razorpay_key_id": settings.razorpay_key_id}
+
+
 @buyer_router.post("/orders/create", status_code=201)
 async def create_order(body: CreateEscrowIn, user=Depends(get_current_user)):
-    """Initiates an Escrow Order with Razorpay Order ID for payment."""
+    """Only creation requires an upgrade. Existing payments must still verify."""
+    if body.app_version_code < MIN_CHECKOUT_VERSION:
+        raise HTTPException(426, {"code": "update_required", "minimum_version": MIN_CHECKOUT_VERSION,
+                                  "message": "Update SafeResale to version 1.1.0 or later before buying."})
     db = get_db()
     try:
         lid = ObjectId(body.listing_id)
@@ -266,6 +289,12 @@ async def create_order(body: CreateEscrowIn, user=Depends(get_current_user)):
     buyer_id = ObjectId(user["sub"])
     if seller_id == buyer_id:
         raise HTTPException(status_code=400, detail={"code": "self_purchase", "message": "Cannot buy your own listing"})
+
+    bank = await destination(db, seller_id)
+    if not bank:
+        raise HTTPException(409, "Seller needs a saved test bank account before checkout")
+    if not settings.razorpay_key_id.startswith("rzp_test_"):
+        raise HTTPException(503, "Demo payouts require Razorpay test mode. Live checkout is disabled.")
 
     active = await db.escrows.find_one({
         "listing_id": lid,
@@ -297,6 +326,23 @@ async def create_order(body: CreateEscrowIn, user=Depends(get_current_user)):
     if amount <= 0:
         raise HTTPException(status_code=422, detail={"code": "invalid_amount", "message": "Listing price must be greater than zero"})
 
+    await expire_checkouts(db, {"listing_id": lid})
+    # Only this generation participates in the unique index. Preserve older attempts.
+    await db.escrows.create_index(
+        [("listing_id", 1), ("buyer_id", 1)], unique=True, name="one_pending_checkout_v2",
+        partialFilterExpression={"status": "pending", "checkout_v2": True})
+    pending = {"listing_id": lid, "buyer_id": buyer_id, "status": "pending", "checkout_v2": True}
+
+    def reuse(existing):
+        if (existing["amount"] != amount or existing["seller_id"] != seller_id
+                or existing["demo_payout"]["version"] != bank["version"]):
+            raise HTTPException(409, "Checkout details changed. Wait for the previous checkout to expire.")
+        return checkout_response(existing)
+
+    previous = await db.escrows.find_one(pending)
+    if previous:
+        return reuse(previous)
+
     amount_paise = int(round(amount * 100))
     now = time.time()
     try:
@@ -327,6 +373,9 @@ async def create_order(body: CreateEscrowIn, user=Depends(get_current_user)):
     escrow_id = ObjectId()
     escrow_doc = {
         "_id": escrow_id,
+        "checkout_v2": True,
+        "expires_at": now + CHECKOUT_TTL,
+        "demo_payout": snapshot(bank, amount),
         "listing_id": lid,
         "listing_title": listing.get("title", "Product"),
         "buyer_id": buyer_id,
@@ -339,7 +388,13 @@ async def create_order(body: CreateEscrowIn, user=Depends(get_current_user)):
         "created_at": now,
         "updated_at": now,
     }
-    await db.escrows.insert_one(escrow_doc)
+    try:
+        await db.escrows.insert_one(escrow_doc)
+    except DuplicateKeyError:
+        previous = await db.escrows.find_one(pending)
+        if previous:
+            return reuse(previous)
+        raise HTTPException(409, "Order changed. Refresh before checkout.")
     await db.escrow_transitions.insert_one({
         "escrow_id": escrow_id,
         "from_status": None,
@@ -350,15 +405,7 @@ async def create_order(body: CreateEscrowIn, user=Depends(get_current_user)):
         "created_at": now,
     })
 
-    return {
-        "escrow_id": str(escrow_id),
-        "listing_id": str(lid),
-        "listing_title": listing.get("title", "Product"),
-        "amount": amount,
-        "currency": "INR",
-        "razorpay_order_id": rzp_order_id,
-        "razorpay_key_id": settings.razorpay_key_id,
-    }
+    return checkout_response(escrow_doc)
 
 
 @buyer_router.post("/orders/{escrow_id}/verify-payment")
@@ -370,30 +417,32 @@ async def verify_payment(escrow_id: str, body: VerifyPaymentIn, user=Depends(get
     if str(doc["buyer_id"]) != user["sub"]:
         raise HTTPException(status_code=403, detail={"code": "forbidden", "message": "Only buyer can verify this payment"})
 
-    if doc["status"] != "pending":
+    if doc["status"] not in ("pending", "expired"):
         if doc["status"] == "held":
             return {"escrow": _public(doc, for_user_id=user["sub"]), "message": "Payment already verified and held"}
         raise HTTPException(status_code=409, detail={"code": "invalid_status", "message": f"Escrow is in '{doc['status']}' state"})
 
+    if body.razorpay_order_id != doc["razorpay_order_id"]:
+        raise HTTPException(400, "Order mismatch")
     msg = f"{body.razorpay_order_id}|{body.razorpay_payment_id}".encode()
     gen_sig = hmac.new(settings.razorpay_key_secret.encode(), msg, hashlib.sha256).hexdigest()
 
     if not hmac.compare_digest(gen_sig, body.razorpay_signature):
         raise HTTPException(status_code=400, detail={"code": "bad_signature", "message": "Razorpay payment signature mismatch"})
 
+    # Expiry stops reuse, but a delayed signed payment still needs reconciliation.
+    if await db.escrows.find_one({"listing_id": doc["listing_id"], "_id": {"$ne": doc["_id"]},
+                                  "status": {"$in": ["held", "in_review", "released"]}}):
+        raise HTTPException(409, "Another order already holds this listing. Contact support for reconciliation.")
     now = time.time()
-    await db.escrows.update_one(
-        {"_id": doc["_id"]},
-        {"$set": {
-            "status": "held",
+    await transition(db, doc, "held", {
             "razorpay_payment_id": body.razorpay_payment_id,
             "paid_at": now,
             "updated_at": now,
-        }}
-    )
+        })
     await db.escrow_transitions.insert_one({
         "escrow_id": doc["_id"],
-        "from_status": "pending",
+        "from_status": doc["status"],
         "to_status": "held",
         "action": "pay",
         "actor_id": ObjectId(user["sub"]),
@@ -453,16 +502,20 @@ async def generate_handover_otp(escrow_id: str, user=Depends(get_current_user)):
         raise HTTPException(status_code=409, detail={"code": "invalid_status", "message": f"Escrow is in '{doc['status']}' state"})
 
     now = time.time()
+    if doc.get("handover_at"):
+        raise HTTPException(409, "Handover already recorded")
     otp = doc.get("delivery_otp")
     if not otp:
         otp = f"{secrets.randbelow(900000) + 100000}"
-        await db.escrows.update_one(
-            {"_id": doc["_id"]},
+        result = await db.escrows.update_one(
+            {"_id": doc["_id"], "status": "held", "handover_at": None, "delivery_otp": None},
             {"$set": {"delivery_otp": otp, "otp_generated_at": now, "updated_at": now}}
         )
+        if not result.matched_count:
+            raise HTTPException(409, "Order changed. Refresh and try again.")
         doc["delivery_otp"] = otp
 
-        notice = "Handover Code Ready: Buyer has generated their 6-digit Handover OTP. Enter the code upon physical meetup to confirm delivery and release payment."
+        notice = "Handover Code Ready: Buyer has generated their 6-digit Handover OTP. Enter the code upon physical meetup to record delivery before buyer review."
         await _notify_chat(db, doc["listing_id"], doc["buyer_id"], ObjectId(user["sub"]), notice)
 
         try:
@@ -482,117 +535,53 @@ async def generate_handover_otp(escrow_id: str, user=Depends(get_current_user)):
 
 @buyer_router.post("/orders/{escrow_id}/verify-otp")
 async def verify_handover_otp(escrow_id: str, body: VerifyOtpIn, user=Depends(get_current_user)):
-    """Seller enters the buyer's 6-digit Handover OTP to confirm physical handover and release escrow funds."""
     db = get_db()
     doc = await _get_escrow(db, escrow_id)
-
-    if str(doc["seller_id"]) != user["sub"] and str(doc["buyer_id"]) != user["sub"]:
-        raise HTTPException(status_code=403, detail={"code": "forbidden", "message": "Only seller or buyer can verify handover OTP"})
-
-    if doc["status"] != "held":
-        raise HTTPException(status_code=409, detail={"code": "invalid_status", "message": f"Escrow is in '{doc['status']}' state"})
-
-    expected_otp = str(doc.get("delivery_otp", "")).strip()
-    entered_otp = str(body.otp).strip()
-
-    if not expected_otp or entered_otp != expected_otp:
-        raise HTTPException(status_code=400, detail={"code": "bad_otp", "message": "Invalid Handover OTP. Please ask buyer for the exact 6-digit code."})
-
+    if str(doc["seller_id"]) != user["sub"]:
+        raise HTTPException(403, "Only the seller can record handover")
+    if doc["status"] != "held" or doc.get("handover_at"):
+        raise HTTPException(409, "Handover unavailable")
+    otp = doc.get("delivery_otp")
+    if not otp or body.otp.strip() != otp:
+        raise HTTPException(400, "Invalid handover code")
     now = time.time()
-    await db.escrows.update_one(
-        {"_id": doc["_id"]},
-        {"$set": {
-            "status": "released",
-            "resolved_at": now,
-            "released_via": "otp_handover",
-            "updated_at": now
-        }}
-    )
-    await db.escrow_transitions.insert_one({
-        "escrow_id": doc["_id"],
-        "from_status": "held",
-        "to_status": "released",
-        "action": "release_otp",
-        "actor_id": ObjectId(user["sub"]),
-        "actor_role": "seller" if str(doc["seller_id"]) == user["sub"] else "buyer",
-        "created_at": now,
-    })
+    fields = {"handover_at": now, "updated_at": now}
+    if doc.get("demo_payout"):
+        fields["demo_payout.status"] = "awaiting_review"
+    result = await db.escrows.update_one(
+        {"_id": doc["_id"], "status": "held", "handover_at": None, "delivery_otp": otp},
+        {"$set": fields, "$unset": {"delivery_otp": ""}})
+    if not result.matched_count:
+        raise HTTPException(409, "Order changed. Refresh and try again.")
+    await _notify_chat(db, doc["listing_id"], doc["buyer_id"], doc["seller_id"],
+                       "Handover recorded. Awaiting buyer review before the test payout.")
+    return {"escrow": _public(await _get_escrow(db, escrow_id), for_user_id=user["sub"])}
 
-    # Mark listing sold
-    await db.listings.update_one(
-        {"_id": doc["listing_id"]},
-        {"$set": {"status": "sold", "updated_at": now}},
-    )
 
-    notice = f"Transaction Completed: Handover verified. Earnings of ₹{doc.get('amount', 0):.0f} will be credited to the seller according to the platform payout process."
-    await _notify_chat(db, doc["listing_id"], doc["buyer_id"], ObjectId(user["sub"]), notice)
-
-    try:
-        from app.core.fcm import send_notification
-        # Seller
-        await send_notification(
-            user_id=doc["seller_id"],
-            title="Payment Released to You",
-            body=f"Handover OTP verified! Your earnings of ₹{doc.get('amount', 0):.0f} have been released and will be credited to your bank account after the transaction is completed, according to the platform payout process.",
-            data={"listing_id": str(doc["listing_id"]), "type": "escrow_released"},
-            notification_type="escrow"
-        )
-        # Buyer
-        await send_notification(
-            user_id=doc["buyer_id"],
-            title="Order Completed",
-            body=f"Your payment of ₹{doc.get('amount', 0):.0f} has been processed for {doc.get('listing_title', 'product')}. Transaction completed successfully.",
-            data={"listing_id": str(doc["listing_id"]), "type": "escrow_released"},
-            notification_type="escrow"
-        )
-    except Exception as e:
-        print(f"[escrow] notification warning: {e}")
-
-    doc["status"] = "released"
-    doc["resolved_at"] = now
-    doc["updated_at"] = now
-    return {"escrow": _public(doc, for_user_id=user["sub"])}
+class BuyerReview(BaseModel):
+    rating: int = Field(ge=1, le=5, strict=True)
+    comment: str = Field(default="", max_length=400)
 
 
 @buyer_router.post("/orders/{escrow_id}/confirm-received")
-async def confirm_received(escrow_id: str, user=Depends(get_current_user)):
-    """Direct confirmation release endpoint (backup/admin approval)."""
+async def confirm_received(escrow_id: str, body: BuyerReview, user=Depends(get_current_user)):
     db = get_db()
     doc = await _get_escrow(db, escrow_id)
-
     if str(doc["buyer_id"]) != user["sub"]:
-        raise HTTPException(status_code=403, detail={"code": "forbidden", "message": "Only buyer can confirm receipt"})
-
-    if doc["status"] != "held":
-        raise HTTPException(status_code=409, detail={"code": "invalid_status", "message": f"Cannot release escrow from '{doc['status']}' state"})
-
+        raise HTTPException(403, "Only the buyer can review this purchase")
+    if doc["status"] != "held" or not doc.get("handover_at"):
+        raise HTTPException(409, "Review requires a held payment and recorded handover")
     now = time.time()
-    await db.escrows.update_one(
-        {"_id": doc["_id"]},
-        {"$set": {"status": "released", "resolved_at": now, "updated_at": now}}
-    )
+    await transition(db, doc, "released", {
+        "resolved_at": now, "reviewed_at": now, "rating": body.rating,
+        "comment": body.comment.strip(), "released_via": "buyer_review"})
+    await db.listings.update_one({"_id": doc["listing_id"]}, {"$set": {"status": "sold", "updated_at": now}})
     await db.escrow_transitions.insert_one({
-        "escrow_id": doc["_id"],
-        "from_status": "held",
-        "to_status": "released",
-        "action": "release",
-        "actor_id": ObjectId(user["sub"]),
-        "actor_role": "buyer",
-        "created_at": now,
-    })
-
-    await db.listings.update_one(
-        {"_id": doc["listing_id"]},
-        {"$set": {"status": "sold", "updated_at": now}},
-    )
-
-    notice = f"Transaction Completed: Buyer confirmed receipt. ₹{doc.get('amount', 0):.0f} released to seller."
-    await _notify_chat(db, doc["listing_id"], doc["buyer_id"], ObjectId(user["sub"]), notice)
-
-    doc["status"] = "released"
-    doc["resolved_at"] = now
-    doc["updated_at"] = now
-    return {"escrow": _public(doc, for_user_id=user["sub"])}
+        "escrow_id": doc["_id"], "from_status": "held", "to_status": "released",
+        "action": "buyer_review", "actor_id": doc["buyer_id"], "actor_role": "buyer", "created_at": now})
+    await _notify_chat(db, doc["listing_id"], doc["buyer_id"], doc["buyer_id"],
+                       "Order complete. Buyer reviewed the item and confirmed receipt. No real money moved.")
+    return {"escrow": _public(await _get_escrow(db, escrow_id), for_user_id=user["sub"])}
 
 
 @buyer_router.post("/orders/{escrow_id}/dispute")
@@ -608,16 +597,12 @@ async def raise_dispute(escrow_id: str, body: DisputeIn, user=Depends(get_curren
         raise HTTPException(status_code=409, detail={"code": "invalid_status", "message": f"Cannot dispute escrow in '{doc['status']}' state"})
 
     now = time.time()
-    await db.escrows.update_one(
-        {"_id": doc["_id"]},
-        {"$set": {
-            "status": "in_review",
+    await transition(db, doc, "in_review", {
             "dispute_reason": body.reason,
             "dispute_details": body.details or "",
             "disputed_at": now,
             "updated_at": now,
-        }}
-    )
+        })
     await db.escrow_transitions.insert_one({
         "escrow_id": doc["_id"],
         "from_status": "held",
@@ -656,7 +641,11 @@ async def my_orders(user=Depends(get_current_user)):
     """Returns all active and past escrow transactions for the current user (as buyer or seller)."""
     db = get_db()
     uid = ObjectId(user["sub"])
-    docs = await db.escrows.find({"$or": [{"buyer_id": uid}, {"seller_id": uid}]}).sort("created_at", -1).to_list(100)
+    await expire_checkouts(db, {"buyer_id": uid})
+    docs = await db.escrows.find({"$or": [
+        {"buyer_id": uid, "status": {"$ne": "expired"}},
+        {"seller_id": uid, "status": {"$nin": ["pending", "expired"]}},
+    ]}).sort("created_at", -1).to_list(100)
 
     items = []
     for d in docs:
@@ -682,11 +671,15 @@ async def get_listing_escrow(listing_id: str, user=Depends(get_current_user)):
         raise HTTPException(status_code=422, detail={"code": "bad_id", "message": "Invalid listing id"})
 
     uid = ObjectId(user["sub"])
+    await expire_checkouts(db, {"listing_id": lid, "buyer_id": uid})
     doc = await db.escrows.find_one({
         "listing_id": lid,
         "$or": [{"buyer_id": uid}, {"seller_id": uid}],
-        "status": {"$in": ["held", "in_review", "pending", "released"]},
+        "status": {"$in": ["held", "in_review", "released"]},
     }, sort=[("created_at", -1)])
+    if not doc:
+        doc = await db.escrows.find_one({"listing_id": lid, "buyer_id": uid, "status": "pending"},
+                                        sort=[("created_at", -1)])
 
     if not doc:
         return {"escrow": None}

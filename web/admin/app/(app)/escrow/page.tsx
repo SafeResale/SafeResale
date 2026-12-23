@@ -22,16 +22,13 @@ const FILTERS = ["pending", "held", "in_review", "released", "refunded"];
 
 const ACTIONS_FOR: Record<string, { key: string; label: string; tone: "default" | "outline" | "danger" }[]> = {
   pending: [
-    { key: "hold", label: "Hold", tone: "default" },
     { key: "refund", label: "Refund", tone: "danger" },
   ],
   held: [
     { key: "review", label: "Review", tone: "outline" },
-    { key: "release", label: "Release", tone: "default" },
     { key: "refund", label: "Refund", tone: "danger" },
   ],
   in_review: [
-    { key: "release", label: "Release", tone: "default" },
     { key: "refund", label: "Refund", tone: "danger" },
   ],
   released: [],
@@ -84,7 +81,7 @@ export default function EscrowPage() {
       <div className="@container/main px-4 lg:px-6">
         <PageHeader
           title="Escrow"
-          description="Held funds, review states and release/refund transitions"
+          description="Buyer reviews release test payouts. Disputes pause payouts."
           actions={
             <div className="flex items-center gap-2">
               <Select value={status} onValueChange={(v) => { setStatus(v || "all"); setPage(1); }}>
@@ -140,6 +137,7 @@ export default function EscrowPage() {
                     <TableHead>Status</TableHead>
                     <TableHead>Listing</TableHead>
                     <TableHead>Buyer / Seller</TableHead>
+                    <TableHead>Demo payout</TableHead>
                     <TableHead className="text-right">Created</TableHead>
                     <TableHead className="text-right">Actions</TableHead>
                   </TableRow>
@@ -155,6 +153,14 @@ export default function EscrowPage() {
                       <TableCell className="font-mono text-xs">{e.listing_id?.slice(0, 12) || "—"}…</TableCell>
                       <TableCell className="font-mono text-xs">
                         {e.buyer_id?.slice(0, 8) || "—"}… / {e.seller_id?.slice(0, 8) || "—"}…
+                      </TableCell>
+                      <TableCell>
+                        {e.demo_payout ? (
+                          <div className="text-xs">
+                            <div className="font-medium capitalize">{e.demo_payout.status.replace(/_/g, " ")} · {money(e.demo_payout.net / 100, "INR")}</div>
+                            <span className="text-muted-foreground">{e.demo_payout.bank} •••• {e.demo_payout.last4}</span>
+                          </div>
+                        ) : "—"}
                       </TableCell>
                       <TableCell className="text-right text-xs text-muted-foreground">{fmtDate(e.created_at)}</TableCell>
                       <TableCell>

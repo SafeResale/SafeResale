@@ -197,6 +197,12 @@ fun ScoreScreen(token: String?, listingId: String?, category: String = "mobile",
             if (!running) TextButton(onClick = onDone) { Text("Back to home") }
             return@Column
         }
+        if (strMap(risk?.get("decision"))["bank_required"] == true) {
+            Text("Seller setup needed", style = MaterialTheme.typography.titleLarge)
+            Text("Your listing passed the checks and was saved as a draft. Open Profile → Bank Account & Payouts to save a test bank account, then resume this draft in My Ads.")
+            Button(onClick = onDone) { Text("Keep draft and return home") }
+            return@Column
+        }
         val images = strMap(scores?.get("images"))
         val condition = strMap(scores?.get("condition") ?: vision?.get("condition"))
         val decision = strMap(scores?.get("decision") ?: risk?.get("decision"))

@@ -78,7 +78,7 @@ def test_checkout_requires_active_listing(monkeypatch, status):
     db.listings.find_one = AsyncMock(return_value={"status": status})
     monkeypatch.setattr(escrow, "get_db", lambda: db)
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(escrow.create_order(escrow.CreateEscrowIn(listing_id=str(ObjectId())), user={}))
+        asyncio.run(escrow.create_order(escrow.CreateEscrowIn(listing_id=str(ObjectId()), app_version_code=2), user={}))
     assert exc.value.status_code == 409
 
 

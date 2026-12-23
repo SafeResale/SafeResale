@@ -74,12 +74,14 @@ fun ChatThreadScreen(
     var showOffer by remember { mutableStateOf(false) }
     var sending by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    if (error == UPDATE_CHECKOUT) CheckoutUpdateDialog { error = null }
     var blocked by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
 
     val listState = rememberLazyListState()
     val activity = LocalContext.current as? Activity
     var escrowOrder by remember { mutableStateOf<Map<String, Any>?>(null) }
+    var escrowReady by remember(listingId, peer, token) { mutableStateOf(false) }
     var escrowLoading by remember { mutableStateOf(false) }
     var listingPrice by remember { mutableDoubleStateOf(0.0) }
     var acceptedOfferPrice by remember { mutableStateOf<Double?>(null) }
@@ -96,11 +98,22 @@ fun ChatThreadScreen(
     var disputeDetails by remember { mutableStateOf("") }
     var disputeLoading by remember { mutableStateOf(false) }
 
+    var escrowFailed by remember { mutableStateOf(false) }
     fun refreshEscrow() {
         if (!token.isNullOrBlank()) {
             scope.launch {
-                escrowOrder = MarketplaceRepository.getListingEscrow(token, listingId)?.takeIf {
-                    peer == null || it["user_role"] == "buyer" || it["buyer_id"]?.toString() == peer
+                escrowFailed = false
+                try {
+                    val order = MarketplaceRepository.fetchListingEscrow(token, listingId)
+                    escrowOrder = order?.takeIf {
+                        peer == null || it["user_role"] == "buyer" || it["buyer_id"]?.toString() == peer
+                    }
+                    escrowReady = true
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    escrowReady = false
+                    escrowFailed = true
                 }
             }
         }
@@ -124,9 +137,7 @@ fun ChatThreadScreen(
             if (result.listingPrice != null && result.listingPrice > 0.0) {
                 listingPrice = result.listingPrice
             }
-            if (result.acceptedOfferPrice != null && result.acceptedOfferPrice > 0.0) {
-                acceptedOfferPrice = result.acceptedOfferPrice
-            }
+            acceptedOfferPrice = result.acceptedOfferPrice?.takeIf { it > 0.0 }
 
             if (currentUserId.isNullOrBlank()) {
                 runCatching { MarketplaceRepository.profile(token) }.onSuccess { currentUserId = it.id }
@@ -161,7 +172,7 @@ fun ChatThreadScreen(
     }
 
     fun payWithSafePay(amount: Double) {
-        if (activity == null || token.isNullOrBlank()) return
+        if (escrowLoading || activity == null || token.isNullOrBlank()) return
         val currentEscrowStatus = escrowOrder?.get("status")?.toString()?.lowercase()
         if (currentEscrowStatus in listOf("held", "in_review", "released")) {
             refreshEscrow()
@@ -170,7 +181,10 @@ fun ChatThreadScreen(
         escrowLoading = true
         scope.launch {
             try {
-                val res = MarketplaceRepository.createEscrowOrder(token, listingId, amount)
+                val res = MarketplaceRepository.createEscrowOrder(token, listingId, acceptedOfferPrice)
+                check((res["amount"] as? Number)?.toDouble() == amount) {
+                    "Price changed. Reopen chat to see the latest price."
+                }
                 val escrowId = res["escrow_id"]?.toString() ?: ""
                 val rzpOrderId = res["razorpay_order_id"]?.toString() ?: ""
                 val rzpKeyId = res["razorpay_key_id"]?.toString() ?: ""
@@ -208,7 +222,7 @@ fun ChatThreadScreen(
                 )
             } catch (e: Exception) {
                 escrowLoading = false
-                error = e.message ?: "Failed to start SafePay payment"
+                error = demoCheckoutError(e)
             }
         }
     }
@@ -281,15 +295,23 @@ fun ChatThreadScreen(
                         if (!result.otherUserName.isNullOrBlank() && otherName == null) {
                             otherName = result.otherUserName
                         }
-                        if (result.acceptedOfferPrice != null && result.acceptedOfferPrice > 0.0) {
-                            acceptedOfferPrice = result.acceptedOfferPrice
-                        }
+                        acceptedOfferPrice = result.acceptedOfferPrice?.takeIf { it > 0.0 }
                     }
             }
         }
     }
 
     val isSellerOfListing = currentUserId != null && listingSellerId != null && currentUserId == listingSellerId
+    var handoverOpen by remember { mutableStateOf(false) }
+    val canTrade = escrowReady && !loading && !blocked && currentUserId != null && listingSellerId != null &&
+        escrowStatus in listOf(null, "pending", "cancelled")
+    val canOffer = canTrade && !isSellerOfListing && acceptedOfferPrice == null && !escrowLoading
+    LaunchedEffect(canOffer) {
+        if (!canOffer) {
+            showOffer = false
+            offerText = ""
+        }
+    }
     val defaultRoleName = if (isSellerOfListing) "Buyer" else "Seller"
     val displayName = otherName?.takeIf { it.isNotBlank() && !it.startsWith("Listing #") } ?: defaultRoleName
     val initial = displayName.firstOrNull()?.uppercaseChar()?.toString() ?: "U"
@@ -322,318 +344,19 @@ fun ChatThreadScreen(
                         IconButton(onClick = { safetyOpen = true }) { Icon(Icons.Default.Security, "Chat safety tips") }
                     }
 
-                    // SafePay Direct Action in Chat
-                    val payableAmount = acceptedOfferPrice ?: listingPrice
-                    if ((escrowStatus == null || escrowStatus == "pending" || escrowStatus == "cancelled") && !isSellerOfListing && payableAmount > 0) {
-                        InkPanel(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp)) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Default.Shield, contentDescription = null, tint = BrandLime, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            if (acceptedOfferPrice != null) "Agreed Offer: ₹${payableAmount.toInt()}" else "SafePay Protection",
-                                            fontWeight = FontWeight.Bold,
-                                            color = BrandLime,
-                                            style = MaterialTheme.typography.labelLarge
-                                        )
-                                    }
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(
-                                        if (acceptedOfferPrice != null) "Seller accepted your offer. Payment is held until handover." else "Payment is held until handover.",
-                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                                        color = Color.White
-                                    )
-                                }
-                                Spacer(Modifier.width(8.dp))
-                                Button(
-                                    onClick = { payWithSafePay(payableAmount) },
-                                    enabled = !escrowLoading && payableAmount > 0,
-                                    shape = RoundedCornerShape(20.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = BrandLime, contentColor = BrandInk),
-                                    modifier = Modifier.heightIn(min = 48.dp)
-                                ) {
-                                    if (escrowLoading) {
-                                        CircularProgressIndicator(color = Color.White, modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                                    } else {
-                                        Icon(Icons.Default.Shield, contentDescription = null, modifier = Modifier.size(14.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(
-                                            "Pay ${formatPrice(payableAmount)}",
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 12.sp
-                                        )
-                                    }
-                                }
-                            }
+                    if (escrowFailed) {
+                        OrderStrip("SafePay unavailable", "Check your connection") {
+                            TextButton(onClick = { refreshEscrow() }) { Text("Retry") }
                         }
-                    } else if ((escrowStatus == null || escrowStatus == "pending") && isSellerOfListing && acceptedOfferPrice != null) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = ActivateGreen, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Column {
-                                    Text(
-                                        "Agreed Offer: ₹${acceptedOfferPrice!!.toInt()}",
-                                        fontWeight = FontWeight.Bold,
-                                        color = ActivateGreen,
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                    Text(
-                                        "You accepted the offer. Waiting for buyer to proceed with SafePay payment.",
-                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                                    )
-                                }
-                            }
+                    } else if (escrowStatus == "held" && escrowOrder?.get("handover_at") != null) {
+                        OrderStrip("Payment held", if (isBuyer) "Review your purchase" else "Waiting for buyer review") {
+                            if (isBuyer) TextButton(onClick = { handoverOpen = true }) { Text("Review item") }
                         }
-                    }
-
-                    if (escrowStatus == "held") {
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Column(Modifier.padding(10.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.Shield, contentDescription = null, tint = ActivateGreen, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("SafePay Protection: ₹$heldAmount Secured", fontWeight = FontWeight.Bold, color = ActivateGreen, style = MaterialTheme.typography.labelMedium)
-                                }
-                                Spacer(Modifier.height(4.dp))
-
-                                if (isBuyer) {
-                                    if (deliveryOtp.isNullOrBlank()) {
-                                        Text(
-                                            "Once you meet the seller and verify the exact item, tap below to generate your 6-digit Handover OTP.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                                        )
-                                        Spacer(Modifier.height(6.dp))
-                                        Button(
-                                            onClick = {
-                                                val eid = escrowOrder?.get("_id")?.toString() ?: ""
-                                                otpLoading = true
-                                                otpError = null
-                                                scope.launch {
-                                                    try {
-                                                        val r = MarketplaceRepository.generateHandoverOtp(token, eid)
-                                                        escrowOrder = r["escrow"] as? Map<String, Any>
-                                                        refreshEscrow()
-                                                        load()
-                                                    } catch (e: Exception) {
-                                                        otpError = e.message
-                                                    } finally {
-                                                        otpLoading = false
-                                                    }
-                                                }
-                                            },
-                                            colors = ButtonDefaults.buttonColors(containerColor = TerritoryAccent),
-                                            shape = RoundedCornerShape(16.dp),
-                                            enabled = !otpLoading,
-                                            modifier = Modifier.fillMaxWidth().height(38.dp)
-                                        ) {
-                                            if (otpLoading) {
-                                                CircularProgressIndicator(color = Color.White, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                            } else {
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                    Spacer(Modifier.width(6.dp))
-                                                    Text("Received & Confirmed Product? Get OTP", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                                }
-                                            }
-                                        }
-                                    } else {
-                                        Surface(
-                                            color = Color.White,
-                                            shape = RoundedCornerShape(10.dp),
-                                            border = BorderStroke(1.5.dp, ActivateGreen),
-                                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                                        ) {
-                                            Column(
-                                                Modifier.padding(10.dp),
-                                                horizontalAlignment = Alignment.CenterHorizontally
-                                            ) {
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    Icon(Icons.Default.Key, contentDescription = null, tint = ActivateGreen, modifier = Modifier.size(16.dp))
-                                                    Spacer(Modifier.width(6.dp))
-                                                    Text("YOUR SAFEPAY HANDOVER OTP", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold, color = ActivateGreen)
-                                                }
-                                                Spacer(Modifier.height(2.dp))
-                                                Text(
-                                                    deliveryOtp.chunked(1).joinToString("  "),
-                                                    style = MaterialTheme.typography.headlineSmall,
-                                                    fontWeight = FontWeight.Black,
-                                                    letterSpacing = 4.sp,
-                                                    color = TerritoryAccent
-                                                )
-                                                Surface(
-                                                    shape = RoundedCornerShape(6.dp),
-                                                    color = Color(0xFFFEF2F2),
-                                                    border = BorderStroke(1.dp, Color(0xFFFECACA)),
-                                                    modifier = Modifier.padding(top = 4.dp)
-                                                ) {
-                                                    Text(
-                                                        "NEVER SHARE THIS OTP IN CHAT OR OVER PHONE. Show or tell the seller ONLY in person after inspecting the product.",
-                                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = Color(0xFFB91C1C),
-                                                        textAlign = TextAlign.Center,
-                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    // Buyer Dispute Option
-                                    Spacer(Modifier.height(6.dp))
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            "Product not as described or defect found?",
-                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                                        )
-                                        TextButton(
-                                            onClick = { showDisputeDialog = true },
-                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
-                                        ) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(13.dp))
-                                                Spacer(Modifier.width(3.dp))
-                                                Text("Raise Dispute", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    // SELLER VIEW
-                                    Text(
-                                        "Deliver item to buyer upon physical inspection. Ask the buyer for their 6-digit Delivery OTP to confirm handover:",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                                    )
-                                    Spacer(Modifier.height(6.dp))
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        OutlinedTextField(
-                                            value = sellerOtpInput,
-                                            onValueChange = { if (it.length <= 6) sellerOtpInput = it.filter { c -> c.isDigit() } },
-                                            placeholder = { Text("6-digit OTP") },
-                                            singleLine = true,
-                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                            modifier = Modifier.weight(1f).height(46.dp),
-                                            shape = RoundedCornerShape(8.dp)
-                                        )
-                                        Button(
-                                            onClick = {
-                                                val eid = escrowOrder?.get("_id")?.toString() ?: ""
-                                                otpLoading = true
-                                                otpError = null
-                                                scope.launch {
-                                                    try {
-                                                        val r = MarketplaceRepository.verifyHandoverOtp(token, eid, sellerOtpInput)
-                                                        escrowOrder = r["escrow"] as? Map<String, Any>
-                                                        refreshEscrow()
-                                                        load()
-                                                    } catch (e: Exception) {
-                                                        otpError = e.message ?: "Invalid OTP"
-                                                    } finally {
-                                                        otpLoading = false
-                                                    }
-                                                }
-                                            },
-                                            enabled = sellerOtpInput.length == 6 && !otpLoading,
-                                            colors = ButtonDefaults.buttonColors(containerColor = TerritoryAccent),
-                                            shape = RoundedCornerShape(8.dp),
-                                            modifier = Modifier.height(46.dp)
-                                        ) {
-                                            if (otpLoading) {
-                                                CircularProgressIndicator(color = Color.White, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                            } else {
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(15.dp))
-                                                    Spacer(Modifier.width(4.dp))
-                                                    Text("Verify & Confirm", fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                if (otpError != null) {
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(otpError!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
-                                }
-                            }
-                        }
-                    } else if (escrowStatus == "in_review") {
-                        Surface(
-                            color = Color(0xFFFEF3C7),
-                            border = BorderStroke(1.dp, Color(0xFFFCD34D)),
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Column(Modifier.padding(12.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFB45309), modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        "SafePay Dispute Under Review",
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF92400E),
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                }
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    "Payment of ₹$heldAmount is safely frozen in SafePay Escrow. SafeResale Trust & Safety team is reviewing the claim and mediating resolution. Funds will not be released until resolved.",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                                    color = Color(0xFF78350F),
-                                    lineHeight = 16.sp
-                                )
-                            }
-                        }
-                    } else if (escrowStatus == "released") {
-                        val completionMsg = "SafePay complete  ·  ${formatPrice(heldAmount.toDouble())}"
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Verified, contentDescription = null, tint = ActivateGreen, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    completionMsg,
-                                    fontWeight = FontWeight.Bold,
-                                    color = ActivateGreen,
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                            }
-                        }
-                    }
+                    } else ChatOrderBar(
+                        escrowStatus, heldAmount, isBuyer, canTrade, isSellerOfListing,
+                        acceptedOfferPrice, listingPrice, escrowLoading,
+                        onHandover = { handoverOpen = true }, onPay = ::payWithSafePay
+                    )
                 }
             }
         },
@@ -699,7 +422,7 @@ fun ChatThreadScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(
+                        if (canOffer) IconButton(
                             onClick = {
                                 if (showOffer) offerText = ""
                                 showOffer = !showOffer
@@ -737,9 +460,9 @@ fun ChatThreadScreen(
                             onClick = {
                                 val text = input.trim()
                                 if (text.isEmpty() && offerText.isEmpty()) return@Surface
-                                val offer = if (showOffer) offerText.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 } else null
-                                if (showOffer && offerText.isNotBlank() && offer == null) {
-                                    error = "Enter a valid offer price"
+                                val offer = if (showOffer && canOffer) offerText.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 && it <= 10_000_000 } else null
+                                if (showOffer && offer == null) {
+                                    error = "Enter an offer between ₹1 and ₹1,00,00,000"
                                     return@Surface
                                 }
                                 val msgToSend = if (offer != null) "Offer: ₹${offer.toInt()}. $text".trim() else text
@@ -842,21 +565,233 @@ fun ChatThreadScreen(
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    val isPaid = escrowStatus in listOf("held", "in_review", "released")
+
                     items(conversation, key = { it.id }) { msg ->
                         val isMine = msg.sender_id == currentUserId
                         ModernMessageBubble(
                             msg = msg,
                             isMine = isMine,
                             isSeller = isSellerOfListing,
-                            isPaid = isPaid,
-                            onPayOffer = { amt -> payWithSafePay(amt) },
+                            canRespond = canTrade && acceptedOfferPrice == null,
                             onAcceptOffer = { mid -> acceptOffer(mid) },
                             onRejectOffer = { mid -> rejectOffer(mid) },
                         )
                     }
                 }
             }
+        }
+    }
+
+    if (handoverOpen && escrowStatus == "held" && escrowOrder?.get("handover_at") != null) {
+        if (isBuyer) BuyerReviewDialog(
+            dismiss = { handoverOpen = false },
+            report = { handoverOpen = false; showDisputeDialog = true }
+        ) { rating, comment ->
+            val id = requireNotNull(escrowOrder?.get("_id")).toString()
+            val result = MarketplaceRepository.confirmEscrowReceived(token, id, rating, comment)
+            escrowOrder = result["escrow"] as? Map<String, Any>
+            handoverOpen = false
+            refreshEscrow()
+            load()
+        }
+    } else if (handoverOpen && escrowStatus == "held") {
+        ModalBottomSheet(onDismissRequest = { handoverOpen = false }) {
+            Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(12.dp)) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Column(Modifier.padding(10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Shield, contentDescription = null, tint = ActivateGreen, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("SafePay Protection: ₹$heldAmount Secured", fontWeight = FontWeight.Bold, color = ActivateGreen, style = MaterialTheme.typography.labelMedium)
+                            }
+                            Spacer(Modifier.height(4.dp))
+
+                            if (isBuyer) {
+                                if (deliveryOtp.isNullOrBlank()) {
+                                    Text(
+                                        "Once you meet the seller and verify the exact item, tap below to generate your 6-digit Handover OTP.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    Button(
+                                        onClick = {
+                                            val eid = escrowOrder?.get("_id")?.toString() ?: ""
+                                            otpLoading = true
+                                            otpError = null
+                                            scope.launch {
+                                                try {
+                                                    val r = MarketplaceRepository.generateHandoverOtp(token, eid)
+                                                    escrowOrder = r["escrow"] as? Map<String, Any>
+                                                    refreshEscrow()
+                                                    load()
+                                                } catch (e: Exception) {
+                                                    otpError = e.message
+                                                } finally {
+                                                    otpLoading = false
+                                                }
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = TerritoryAccent),
+                                        shape = RoundedCornerShape(16.dp),
+                                        enabled = !otpLoading,
+                                        modifier = Modifier.fillMaxWidth().height(38.dp)
+                                    ) {
+                                        if (otpLoading) {
+                                            CircularProgressIndicator(color = Color.White, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                        } else {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Get handover code", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Surface(
+                                        color = Color.White,
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.5.dp, ActivateGreen),
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                                    ) {
+                                        Column(
+                                            Modifier.padding(10.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(Icons.Default.Key, contentDescription = null, tint = ActivateGreen, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("YOUR SAFEPAY HANDOVER OTP", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold, color = ActivateGreen)
+                                            }
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                deliveryOtp.chunked(1).joinToString("  "),
+                                                style = MaterialTheme.typography.headlineSmall,
+                                                fontWeight = FontWeight.Black,
+                                                letterSpacing = 4.sp,
+                                                color = TerritoryAccent
+                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = Color(0xFFFEF2F2),
+                                                border = BorderStroke(1.dp, Color(0xFFFECACA)),
+                                                modifier = Modifier.padding(top = 4.dp)
+                                            ) {
+                                                Text(
+                                                    "Share this code only in person after inspection. Never send it in chat or by phone.",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFFB91C1C),
+                                                    textAlign = TextAlign.Center,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Buyer Dispute Option
+                                Spacer(Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "Product not as described or defect found?",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                    TextButton(
+                                        onClick = { showDisputeDialog = true },
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(13.dp))
+                                            Spacer(Modifier.width(3.dp))
+                                            Text("Raise Dispute", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                        }
+                                    }
+                                }
+                            } else {
+                                // SELLER VIEW
+                                Text(
+                                    "Deliver item to buyer upon physical inspection. Ask the buyer for their 6-digit Delivery OTP to confirm handover:",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = sellerOtpInput,
+                                        onValueChange = { if (it.length <= 6) sellerOtpInput = it.filter { c -> c.isDigit() } },
+                                        placeholder = { Text("6-digit OTP") },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        modifier = Modifier.weight(1f).height(46.dp),
+                                        shape = RoundedCornerShape(8.dp)
+                                    )
+                                    Button(
+                                        onClick = {
+                                            val eid = escrowOrder?.get("_id")?.toString() ?: ""
+                                            otpLoading = true
+                                            otpError = null
+                                            scope.launch {
+                                                try {
+                                                    val r = MarketplaceRepository.verifyHandoverOtp(token, eid, sellerOtpInput)
+                                                    handoverOpen = false
+                                                    escrowOrder = r["escrow"] as? Map<String, Any>
+                                                    refreshEscrow()
+                                                    load()
+                                                } catch (e: Exception) {
+                                                    otpError = e.message ?: "Invalid OTP"
+                                                } finally {
+                                                    otpLoading = false
+                                                }
+                                            }
+                                        },
+                                        enabled = sellerOtpInput.length == 6 && !otpLoading,
+                                        colors = ButtonDefaults.buttonColors(containerColor = TerritoryAccent),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.height(46.dp)
+                                    ) {
+                                        if (otpLoading) {
+                                            CircularProgressIndicator(color = Color.White, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                        } else {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Verify", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (otpError != null) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(otpError!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+    LaunchedEffect(escrowStatus) {
+        if (escrowStatus != "held") {
+            handoverOpen = false
+            showDisputeDialog = false
+            sellerOtpInput = ""
+            otpError = null
         }
     }
 
@@ -875,7 +810,8 @@ fun ChatThreadScreen(
     }
 
     // Dispute Modal Dialog
-    if (showDisputeDialog) {
+    if (showDisputeDialog && escrowStatus == "held") {
+        var disputeError by remember { mutableStateOf<String?>(null) }
         val disputeReasons = listOf(
             "Condition does not match description",
             "Defective hardware or not working",
@@ -892,7 +828,8 @@ fun ChatThreadScreen(
                 Text("Raise SafePay Dispute", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
             },
             text = {
-                Column(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    disputeError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     Text(
                         "If the product has an issue or does not match description, raising a dispute immediately freezes the funds in SafePay escrow. Do NOT share your Handover OTP.",
                         style = MaterialTheme.typography.bodySmall,
@@ -940,7 +877,7 @@ fun ChatThreadScreen(
                                 refreshEscrow()
                                 load()
                             } catch (e: Exception) {
-                                error = e.message ?: "Failed to submit dispute"
+                                disputeError = e.message ?: "Failed to submit dispute"
                             } finally {
                                 disputeLoading = false
                             }
@@ -971,12 +908,63 @@ fun ChatThreadScreen(
 }
 
 @Composable
-private fun ModernMessageBubble(
+internal fun ChatOrderBar(
+    escrowStatus: String?,
+    heldAmount: Int,
+    isBuyer: Boolean,
+    canTrade: Boolean,
+    isSellerOfListing: Boolean,
+    acceptedOfferPrice: Double?,
+    listingPrice: Double,
+    escrowLoading: Boolean,
+    onHandover: () -> Unit,
+    onPay: (Double) -> Unit,
+) {
+    val amount = acceptedOfferPrice ?: listingPrice
+    when {
+        escrowStatus == "held" -> OrderStrip("SafePay held", formatPrice(heldAmount.toDouble())) {
+            TextButton(onClick = { onHandover() }) {
+                Text(if (isBuyer) "Inspect or report" else "Verify handover")
+            }
+        }
+        escrowStatus == "in_review" -> OrderStrip("Dispute under review", "Payment on hold")
+        escrowStatus == "released" -> OrderStrip("Handover complete", "Demo order closed")
+        canTrade && !isSellerOfListing && amount > 0 -> OrderStrip(
+            if (acceptedOfferPrice == null) "SafePay" else "Offer accepted",
+            "Test mode · No real payment"
+        ) {
+            Button(onClick = { onPay(amount) }, enabled = !escrowLoading,
+                colors = ButtonDefaults.buttonColors(containerColor = BrandInk, contentColor = BrandLime)) {
+                Text(if (escrowLoading) "Opening…" else "Pay ${formatPrice(amount)}")
+            }
+        }
+        canTrade && isSellerOfListing && acceptedOfferPrice != null ->
+            OrderStrip("Offer accepted", "Awaiting payment")
+    }
+}
+
+@Composable
+private fun OrderStrip(title: String, detail: String, action: @Composable () -> Unit = {}) {
+    Surface(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Icon(Icons.Default.Shield, null, Modifier.size(20.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.labelLarge)
+                Text(detail, style = MaterialTheme.typography.bodySmall)
+            }
+            action()
+        }
+    }
+}
+
+@Composable
+internal fun ModernMessageBubble(
     msg: ChatMessage,
     isMine: Boolean,
     isSeller: Boolean,
-    isPaid: Boolean,
-    onPayOffer: ((Double) -> Unit)? = null,
+    canRespond: Boolean,
     onAcceptOffer: ((String) -> Unit)? = null,
     onRejectOffer: ((String) -> Unit)? = null,
 ) {
@@ -986,230 +974,34 @@ private fun ModernMessageBubble(
     ) {
         if (msg.offer_price != null) {
             val status = msg.offer_status ?: "pending"
-            val offerPriceInt = msg.offer_price.toInt()
-
-            // Highlighted Offer Card
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = when (status) {
-                    "accepted" -> MaterialTheme.colorScheme.secondaryContainer
-                    "rejected" -> Color(0xFFFEF2F2)
-                    else -> if (isMine) TerritoryAccent.copy(alpha = 0.12f) else ActivateGreen.copy(alpha = 0.12f)
-                },
-                border = BorderStroke(
-                    1.dp,
-                    when (status) {
-                        "accepted" -> MaterialTheme.colorScheme.outlineVariant
-                        "rejected" -> Color(0xFFFCA5A5)
-                        else -> if (isMine) TerritoryAccent.copy(alpha = 0.5f) else ActivateGreen.copy(alpha = 0.5f)
+            val label = when (status) {
+                "accepted" -> "Accepted"
+                "rejected" -> "Declined"
+                "superseded" -> "Replaced"
+                "pending" -> if (canRespond) "Pending" else "Closed"
+                else -> "Closed"
+            }
+            Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.widthIn(max = 280.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Default.LocalOffer, null, Modifier.size(16.dp))
+                        Text(if (isMine) "Your offer" else "Offer", style = MaterialTheme.typography.labelLarge)
+                        Text("·  $label", style = MaterialTheme.typography.labelMedium)
                     }
-                ),
-                modifier = Modifier
-                    .padding(vertical = 4.dp)
-                    .widthIn(max = 300.dp)
-            ) {
-                Column(Modifier.padding(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Default.LocalOffer,
-                            contentDescription = null,
-                            tint = when (status) {
-                                "accepted" -> ActivateGreen
-                                "rejected" -> MaterialTheme.colorScheme.error
-                                else -> if (isMine) TerritoryAccent else ActivateGreen
-                            },
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                if (isMine) "Offer Sent" else "Offer Received",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isMine) TerritoryAccent else ActivateGreen
-                            )
-                            Text(
-                                "₹$offerPriceInt",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = if (isMine) TerritoryAccent else ActivateGreen
-                            )
+                    Text(formatPrice(msg.offer_price), style = MaterialTheme.typography.titleLarge)
+                    if (status == "pending" && canRespond && isSeller && !isMine) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { onRejectOffer?.invoke(msg.id) }) { Text("Decline") }
+                            Button(onClick = { onAcceptOffer?.invoke(msg.id) }) { Text("Accept") }
                         }
                     }
-
-                    Spacer(Modifier.height(6.dp))
-
-                    // Context-aware offer states and actions
-                    if (!isMine) {
-                        // Seller viewing Buyer's offer
-                        when (status) {
-                            "accepted" -> {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = Color(0xFFDCFCE7),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = ActivateGreen, modifier = Modifier.size(14.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            if (isPaid) "Offer Accepted · Buyer payment secured in SafePay" else "Offer Accepted — Waiting for buyer payment",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                                        )
-                                    }
-                                }
-                            }
-                            "rejected" -> {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = Color(0xFFFEE2E2),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(Icons.Default.Close, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            "Offer Declined",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.error
-                                        )
-                                    }
-                                }
-                            }
-                            "superseded" -> {
-                                Text(
-                                    "Superseded by newer offer",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            else -> {
-                                // PENDING: Seller sees Accept or Reject buttons
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Button(
-                                        onClick = { onAcceptOffer?.invoke(msg.id) },
-                                        colors = ButtonDefaults.buttonColors(containerColor = TerritoryAccent),
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.weight(1f).height(34.dp),
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                                    ) {
-                                        Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(14.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Accept", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                    }
-
-                                    OutlinedButton(
-                                        onClick = { onRejectOffer?.invoke(msg.id) },
-                                        shape = RoundedCornerShape(12.dp),
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
-                                        modifier = Modifier.weight(1f).height(34.dp),
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                                    ) {
-                                        Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(14.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Decline", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        // Buyer viewing own offer
-                        when (status) {
-                            "accepted" -> {
-                                Column(Modifier.fillMaxWidth()) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = ActivateGreen, modifier = Modifier.size(14.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(
-                                            if (isPaid) "Payment Completed" else "Offer Accepted by Seller!",
-                                            fontWeight = FontWeight.Bold,
-                                            color = ActivateGreen,
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
-                                    }
-                                    if (isPaid) {
-                                        Spacer(Modifier.height(4.dp))
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = Color(0xFFDCFCE7),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Icon(Icons.Default.Shield, contentDescription = null, tint = ActivateGreen, modifier = Modifier.size(14.dp))
-                                                Spacer(Modifier.width(6.dp))
-                                                Text(
-                                                    "₹$offerPriceInt secured in SafePay Escrow",
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = MaterialTheme.colorScheme.onSecondaryContainer
-                                                )
-                                            }
-                                        }
-                                    } else if (onPayOffer != null) {
-                                        Spacer(Modifier.height(6.dp))
-                                        Button(
-                                            onClick = { onPayOffer(msg.offer_price) },
-                                            colors = ButtonDefaults.buttonColors(containerColor = TerritoryAccent),
-                                            shape = RoundedCornerShape(14.dp),
-                                            modifier = Modifier.fillMaxWidth().height(34.dp),
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                                        ) {
-                                            Icon(Icons.Default.Shield, contentDescription = null, modifier = Modifier.size(14.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Pay ₹$offerPriceInt with SafePay", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                        }
-                                    }
-                                }
-                            }
-                            "rejected" -> {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.Close, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(
-                                        "Offer Declined by Seller",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                }
-                            }
-                            "superseded" -> {
-                                Text(
-                                    "Superseded",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            else -> {
-                                Text(
-                                    "Waiting for seller to accept or decline...",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
+                    Text(timeAgo(msg.created_at), style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
-
-        // Regular Chat Bubble
         // The offer card already displays the amount. Keep only the sender's note.
         val note = msg.offer_price?.let { amount ->
             msg.message.removePrefix("Offer: ₹${amount.toInt()}.").trim()
@@ -1360,7 +1152,7 @@ private fun parseSystemMessage(raw: String, isSeller: Boolean): FormattedSystemM
             if (isSeller) {
                 FormattedSystemMessage(
                     title = "Buyer Ready for Handover",
-                    description = "Buyer has generated their 6-digit Handover OTP. After the buyer inspects the item, enter the code to verify delivery and claim your payment.",
+                    description = "Buyer has generated their 6-digit Handover OTP. After the buyer inspects the item, enter the code to record delivery. The buyer must then review the item.",
                     icon = Icons.Default.Key,
                     isSuccess = true
                 )
@@ -1378,14 +1170,14 @@ private fun parseSystemMessage(raw: String, isSeller: Boolean): FormattedSystemM
             if (isSeller) {
                 FormattedSystemMessage(
                     title = "Transaction Completed",
-                    description = "Handover verified successfully. Your earnings of $amtStr will be credited to your bank account according to the payout schedule.",
+                    description = "Handover verified successfully. Check Bank Account & Payouts for your demo earnings. No money was transferred.",
                     icon = Icons.Default.Verified,
                     isSuccess = true
                 )
             } else {
                 FormattedSystemMessage(
                     title = "Transaction Completed",
-                    description = "Handover OTP verified. You have received and accepted the item. SafePay transaction is complete.",
+                    description = "You have confirmed receipt. SafePay transaction is complete.",
                     icon = Icons.Default.Verified,
                     isSuccess = true
                 )

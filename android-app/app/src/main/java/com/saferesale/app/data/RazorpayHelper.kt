@@ -22,6 +22,10 @@ object RazorpayHelper {
         onSuccess: (paymentId: String, orderId: String, signature: String) -> Unit,
         onError: (code: Int, error: String) -> Unit
     ) {
+        if (!keyId.startsWith("rzp_test_")) {
+            onError(-1, "Only Razorpay test mode is supported for demo payouts.")
+            return
+        }
         onPaymentSuccessCallback = onSuccess
         onPaymentErrorCallback = onError
 
@@ -31,8 +35,8 @@ object RazorpayHelper {
             checkout.setKeyID(keyId)
 
             val options = JSONObject()
-            options.put("name", "SafeResale Protection")
-            options.put("description", "Escrow Hold for $title")
+            options.put("name", "SafeResale Demo")
+            options.put("description", "Test checkout for $title")
             options.put("currency", "INR")
             options.put("amount", (amountInInr * 100).toLong())
             options.put("order_id", orderId)

@@ -454,7 +454,12 @@ async def score_listing(listing_id: str):
         elif decision_status == "review" and listing.get("status") in ("draft", "capturing", "submitted", "verifying", "approved", "published"):
             upsert["status"] = "review"
         elif decision_status == "approved" and listing.get("status") in ("draft", "capturing", "submitted", "verifying", "review"):
-            upsert["status"] = "approved"
+            from app.api.payouts import destination
+            if await destination(db, listing["seller_id"]):
+                upsert["status"] = "approved"
+            else:
+                upsert["status"] = "draft"
+                decision["bank_required"] = True
         if decision.get("review_reasons"):
             upsert["review_reasons"] = decision["review_reasons"]
             upsert["actionable_tips"] = decision.get("actionable_tips", [])

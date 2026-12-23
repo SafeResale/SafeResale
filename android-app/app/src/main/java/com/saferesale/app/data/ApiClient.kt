@@ -77,7 +77,7 @@ data class ProgressDiagnosisReq(
     val token: String
 )
 
-data class CreateEscrowReq(val listing_id: String, val offer_price: Double? = null)
+data class CreateEscrowReq(val listing_id: String, val offer_price: Double? = null, val app_version_code: Int = BuildConfig.VERSION_CODE)
 data class VerifyPaymentReq(val razorpay_payment_id: String, val razorpay_order_id: String, val razorpay_signature: String)
 data class DisputeReq(val reason: String, val details: String? = null)
 data class VerifyOtpReq(val otp: String)
@@ -143,6 +143,8 @@ interface ApiService {
     @DELETE("listings/{id}") suspend fun deleteListing(@Path("id") id: String, @Header("Authorization") auth: String): Map<String, Any>
     @POST("listings/{id}/report") suspend fun reportListing(@Path("id") id: String, @Body b: ReportRequest, @Header("Authorization") auth: String): Map<String, Any>
     @POST("contact") suspend fun contact(@Body b: ContactRequest): Map<String, Any>
+    @GET("payouts/me?timeline_version=2") suspend fun sellerEarnings(@Header("Authorization") auth: String): Map<String, Any>
+    @POST("bank-accounts/test") suspend fun saveSellerBank(@Body body: Map<String, @JvmSuppressWildcards Any>, @Header("Authorization") auth: String): Map<String, Any>
     @GET("auth/me") suspend fun me(@Header("Authorization") auth: String): UserProfile
     @PATCH("auth/me") suspend fun updateMe(@Body b: Map<String, String>, @Header("Authorization") auth: String): UserProfile
     @POST("auth/kyc") suspend fun submitKyc(@Body b: KycReq, @Header("Authorization") auth: String): Map<String, Any>
@@ -170,7 +172,7 @@ interface ApiService {
     // ── Escrow (SafeResale Protection + Razorpay) ──
     @POST("escrow/orders/create") suspend fun createEscrowOrder(@Body b: CreateEscrowReq, @Header("Authorization") auth: String): Map<String, Any>
     @POST("escrow/orders/{id}/verify-payment") suspend fun verifyEscrowPayment(@Path("id") id: String, @Body b: VerifyPaymentReq, @Header("Authorization") auth: String): Map<String, Any>
-    @POST("escrow/orders/{id}/confirm-received") suspend fun confirmEscrowReceived(@Path("id") id: String, @Header("Authorization") auth: String): Map<String, Any>
+    @POST("escrow/orders/{id}/confirm-received") suspend fun confirmEscrowReceived(@Path("id") id: String, @Body body: Map<String, @JvmSuppressWildcards Any>, @Header("Authorization") auth: String): Map<String, Any>
     @POST("escrow/orders/{id}/dispute") suspend fun disputeEscrow(@Path("id") id: String, @Body b: DisputeReq, @Header("Authorization") auth: String): Map<String, Any>
     @GET("escrow/orders/by-listing/{listingId}") suspend fun getListingEscrow(@Path("listingId") listingId: String, @Header("Authorization") auth: String): Map<String, Any>
     @GET("escrow/orders/my-orders") suspend fun getMyOrders(@Header("Authorization") auth: String): Map<String, Any>

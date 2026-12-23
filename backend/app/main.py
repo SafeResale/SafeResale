@@ -19,6 +19,8 @@ async def request_id_middleware(request: Request, call_next):
 
 app.include_router(health_router)
 app.include_router(auth_router)
+from app.api.payouts import router as payouts_router
+app.include_router(payouts_router)
 
 @app.on_event("startup")
 async def startup_event():

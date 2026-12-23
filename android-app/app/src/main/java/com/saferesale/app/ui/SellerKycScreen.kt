@@ -150,7 +150,10 @@ fun SellerKycScreen(
                     idTypeMenuOpen = idTypeMenuOpen,
                     onIdTypeMenuToggle = { if (!verifyingOtp) idTypeMenuOpen = it },
                     idNumber = idNumber,
-                    onIdNumberChange = { idNumber = it.filter { c -> c.isLetterOrDigit() }.uppercase() },
+                    onIdNumberChange = { value ->
+                        idNumber = value.filter { it.isLetterOrDigit() }.uppercase()
+                        otpError = null
+                    },
                     otp = otp,
                     onOtpChange = {
                         otp = it.filter { c -> c.isDigit() }.take(6)
@@ -186,6 +189,13 @@ fun SellerKycScreen(
                                     }
                                     TokenStore.setKycDone(ctx, verifiedName)
                                     step = 3
+                                } catch (e: retrofit2.HttpException) {
+                                    otpError = when (e.code()) {
+                                        409 -> "This document is already linked to another SafeResale account. Sign in to that account or contact support."
+                                        403 -> "Your seller check is already complete. Contact support to change your document."
+                                        503 -> "Seller checks are temporarily unavailable. Please try again later."
+                                        else -> "Could not save verification. Please try again."
+                                    }
                                 } catch (e: Exception) {
                                     otpError = "Could not save verification. Check your connection and retry."
                                 }
@@ -353,6 +363,7 @@ private fun KycFormAndOtpStep(
             onValueChange = onIdNumberChange,
             label = { Text("${idType.label} Number") },
             placeholder = { Text(idType.hint) },
+            supportingText = { Text(idType.hint) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, capitalization = KeyboardCapitalization.Characters),
             modifier = Modifier.fillMaxWidth(),
@@ -410,7 +421,10 @@ private fun KycFormAndOtpStep(
         }
 
         Spacer(Modifier.height(16.dp))
-        val isFormFilled = fullName.trim().length >= 2 && idNumber.length >= 6 && otp.length == 6
+        val validDocument = if (idType == KycIdType.AADHAAR) {
+            idNumber.length == 12 && idNumber.all { it in '0'..'9' }
+        } else idNumber.length >= 6
+        val isFormFilled = fullName.trim().length >= 2 && validDocument && otp.length == 6
         Button(
             onClick = onVerifyOtp,
             enabled = isFormFilled && !verifyingOtp,
