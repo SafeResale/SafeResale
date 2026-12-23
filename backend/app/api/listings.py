@@ -125,15 +125,6 @@ def _mask_reg(reg: str | None) -> str | None:
     if len(r) < 6: return "****"
     return r[:4] + "****" + r[-4:]
 
-def _demo_compliance(category: str, reg: str | None) -> dict | None:
-    if category not in {"car","bike","vehicle"}:
-        return None
-    if category == "bike":
-        r = reg or "KA03HY9449"
-        return {"registration_no": r, "rc_status":"Active","insurance":{"provider":"ICICI Lombard","valid_till":"2025-11-30","type":"Comprehensive"},"puc":{"valid_till":"2025-12-15","status":"Valid"},"challan":{"pending_amount":6000,"count":2,"details":"Signal jump + No helmet","message":"Fine around ₹6,000 pending — Please clear challan before buying."},"demo": True}
-    r = reg or "KA03AB1234"
-    return {"registration_no": r, "rc_status":"Active","insurance":{"provider":"Bajaj Allianz","valid_till":"2025-10-20","type":"Comprehensive"},"puc":{"valid_till":"2025-09-30","status":"Valid"},"challan":{"pending_amount":6000,"count":3,"details":"Over-speed + Seatbelt + Parking","message":"Fine around ₹6,000 pending — Clear before transfer."},"fastag":"Active","demo": True}
-
 class VehicleRcLookupIn(BaseModel):
     registration_no: str
     category: str | None = None
@@ -153,6 +144,7 @@ async def vehicle_rc_lookup(body: VehicleRcLookupIn, request: Request, user=Depe
             "found": False,
             "registration_no": reg,
             "message": fetch_res.get("message", f"No record found for plate {reg}"),
+            "challan": fetch_res.get("challan"),
             "rc_data": None,
             "ai_analysis": None,
         }
@@ -171,7 +163,7 @@ async def vehicle_rc_lookup(body: VehicleRcLookupIn, request: Request, user=Depe
             db = get_db()
             oid = ObjectId(body.listing_id)
             listing_doc = await db.listings.find_one({"_id": oid})
-            if listing_doc:
+            if listing_doc and str(listing_doc.get("seller_id")) == user["sub"]:
                 rc_ver_doc = {
                     "status": "verified",
                     "registration_number": reg,
@@ -180,6 +172,7 @@ async def vehicle_rc_lookup(body: VehicleRcLookupIn, request: Request, user=Depe
                     "updated_at": __import__("time").time(),
                 }
                 compliance_doc = {
+                    "challan": fetch_res.get("challan"),
                     "registration_no": reg,
                     "rc_status": "Active",
                     "owner": ai_analysis.get("owner_serial"),
@@ -196,7 +189,7 @@ async def vehicle_rc_lookup(body: VehicleRcLookupIn, request: Request, user=Depe
                         "valid_till": ai_analysis.get("fitness_upto"),
                         "status": "Valid" if ai_analysis.get("fitness_valid") else "Expired",
                     },
-                    "puc": {"valid_till": "2026-12-15", "status": "Valid"},
+                    "puc": None,
                     "tax": {"valid_till": ai_analysis.get("tax_upto")},
                     "ai_summary": ai_analysis.get("overall_summary"),
                     "trust_score": ai_analysis.get("trust_score"),
@@ -220,6 +213,7 @@ async def vehicle_rc_lookup(body: VehicleRcLookupIn, request: Request, user=Depe
         "found": True,
         "registration_no": reg,
         "rc_data": rc_data,
+        "challan": fetch_res.get("challan"),
         "ai_analysis": ai_analysis,
     }
 
@@ -265,6 +259,7 @@ async def create_draft(request: Request, body: DraftIn, user=Depends(get_current
                         "updated_at": __import__("time").time(),
                     }
                     doc["compliance"] = {
+                        "challan": fetch_res.get("challan"),
                         "registration_no": reg,
                         "rc_status": "Active",
                         "owner": ai_an.get("owner_serial"),
@@ -281,7 +276,7 @@ async def create_draft(request: Request, body: DraftIn, user=Depends(get_current
                             "valid_till": ai_an.get("fitness_upto"),
                             "status": "Valid" if ai_an.get("fitness_valid") else "Expired",
                         },
-                        "puc": {"valid_till": "2026-12-15", "status": "Valid"},
+                        "puc": None,
                         "tax": {"valid_till": ai_an.get("tax_upto")},
                         "ai_summary": ai_an.get("overall_summary"),
                         "trust_score": ai_an.get("trust_score"),
@@ -289,13 +284,9 @@ async def create_draft(request: Request, body: DraftIn, user=Depends(get_current
                         "demo": False,
                     }
                 else:
-                    demo = _demo_compliance(doc["category"], reg)
-                    if demo:
-                        doc["compliance"] = demo
+                    doc["compliance"] = {"challan": fetch_res.get("challan"), "rc_status": "Unavailable"}
             except Exception:
-                demo = _demo_compliance(doc["category"], reg)
-                if demo:
-                    doc["compliance"] = demo
+                doc["compliance"] = {"rc_status": "Unavailable"}
 
     doc["submission_url"] += doc["submission_token"]
     res = await db.listings.insert_one(doc)

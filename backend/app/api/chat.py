@@ -1,4 +1,4 @@
-"""Listing-tied 1-1 polling chat (seller↔buyer) — docs/13 PRD §6.4.
+"""Listing-tied 1-1 polling chat (seller and buyer) — docs/13 PRD §6.4.
 
 Collections:
   chat_threads: {listing_id, seller_id, buyer_id, participants, thread_with, last_message, last_message_at, updated_at, created_at, unread_counts}
@@ -8,6 +8,8 @@ Collections:
   chat_blocks: {blocker_id, blocked_id, created_at}
 """
 import time
+import re
+from contextlib import asynccontextmanager
 from typing import Optional
 
 from bson import ObjectId
@@ -43,6 +45,47 @@ async def _ensure_indexes(db):
         await db.chat_blocks.create_index([("blocker_id", 1), ("blocked_id", 1)], unique=True, background=True)
     except Exception:
         pass
+
+
+# Remove decorative prefixes from older generated notices without changing
+# stored messages or the text a buyer or seller typed.
+_NOTICE_PREFIX = re.compile(r"^[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D ]+")
+
+
+def _notice_text(text):
+    return _NOTICE_PREFIX.sub("", text or "")
+
+
+@asynccontextmanager
+async def _offer_change(db, thread_id, enabled=True):
+    """Serialize offer writes per buyer and listing, including across workers."""
+    if not enabled:
+        yield
+        return
+    now = time.time()
+    owner = ObjectId()
+    thread = await db.chat_threads.find_one_and_update(
+        {"_id": thread_id, "$or": [{"offer_lock": None}, {"offer_lock.expires": {"$lt": now}}]},
+        {"$set": {"offer_lock": {"id": owner, "expires": now + 30}}},
+    )
+    if not thread:
+        raise HTTPException(409, detail={"code": "offer_busy", "message": "Offer is being updated. Please retry."})
+    try:
+        if (thread.get("offer_status") == "accepted" or thread.get("accepted_offer_price") is not None
+                or thread.get("agreed_price") is not None):
+            raise HTTPException(409, detail={"code": "offer_accepted",
+                                            "message": "An offer has already been accepted for this conversation."})
+        if await db.escrows.find_one({
+            "listing_id": thread["listing_id"],
+            "buyer_id": thread["buyer_id"],
+            "status": {"$in": ["held", "in_review", "released"]},
+        }, {"_id": 1}):
+            raise HTTPException(409, detail={"code": "offer_payment_started",
+                                            "message": "Offers are closed after payment."})
+        yield
+    finally:
+        await db.chat_threads.update_one({"_id": thread_id, "offer_lock.id": owner},
+                                         {"$unset": {"offer_lock": ""}})
 
 
 class SendIn(BaseModel):
@@ -89,6 +132,9 @@ async def send_message(listing_id: str, body: SendIn, request: Request, user=Dep
         raise HTTPException(status_code=500, detail={"code": "no_seller", "message": "Listing has no seller"})
 
     sender_id = _oid(user["sub"])
+
+    if body.offer_price is not None and str(seller_id) == user["sub"]:
+        raise HTTPException(403, detail={"code": "buyer_only", "message": "Only buyers can make offers."})
 
     # Determine buyer_id / other_id
     if str(seller_id) == user["sub"]:
@@ -169,24 +215,25 @@ async def send_message(listing_id: str, body: SendIn, request: Request, user=Dep
         "type": "offer" if body.offer_price is not None else "text",
         "read": False,
     }
-    res2 = await db.chat_messages.insert_one(mdoc)
-    mdoc["_id"] = res2.inserted_id
+    async with _offer_change(db, thread_id, body.offer_price is not None):
+        res2 = await db.chat_messages.insert_one(mdoc)
+        mdoc["_id"] = res2.inserted_id
 
-    # Update thread last_message / unread
-    # For a newly created thread unread was already set to 1, so only bump if not new
-    if is_new:
-        await db.chat_threads.update_one(
-            {"_id": thread_id},
-            {"$set": {"last_message": msg, "last_message_at": now, "updated_at": now}},
-        )
-    else:
-        await db.chat_threads.update_one(
-            {"_id": thread_id},
-            {
-                "$set": {"last_message": msg, "last_message_at": now, "updated_at": now},
-                "$inc": {f"unread_counts.{str(other_id)}": 1},
-            },
-        )
+        # Update thread last_message / unread
+        # For a newly created thread unread was already set to 1, so only bump if not new
+        if is_new:
+            await db.chat_threads.update_one(
+                {"_id": thread_id},
+                {"$set": {"last_message": msg, "last_message_at": now, "updated_at": now}},
+            )
+        else:
+            await db.chat_threads.update_one(
+                {"_id": thread_id},
+                {
+                    "$set": {"last_message": msg, "last_message_at": now, "updated_at": now},
+                    "$inc": {f"unread_counts.{str(other_id)}": 1},
+                },
+            )
 
     # Send push notification to the recipient
     try:
@@ -258,29 +305,35 @@ async def accept_offer(message_id: str, request: Request, user=Depends(get_curre
     offer_price = float(msg["offer_price"])
     buyer_id = msg["sender_id"]
 
-    # Mark this offer as accepted
-    await db.chat_messages.update_one(
-        {"_id": mid},
-        {"$set": {"offer_status": "accepted", "resolved_at": now}}
-    )
+    if str(thread.get("buyer_id")) != str(buyer_id):
+        raise HTTPException(409, detail={"code": "invalid_offer", "message": "Invalid offer sender."})
 
-    # Mark other pending offers in this thread as superseded
-    await db.chat_messages.update_many(
-        {"thread_id": thread["_id"], "type": "offer", "_id": {"$ne": mid}, "offer_status": "pending"},
-        {"$set": {"offer_status": "superseded", "resolved_at": now}}
-    )
+    async with _offer_change(db, thread["_id"]):
+        # Mark this offer as accepted
+        changed = await db.chat_messages.update_one(
+            {"_id": mid, "offer_status": "pending"},
+            {"$set": {"offer_status": "accepted", "resolved_at": now}}
+        )
+        if not changed.matched_count:
+            raise HTTPException(409, detail={"code": "offer_closed", "message": "This offer is no longer pending."})
 
-    # Update thread with accepted offer price and status
-    await db.chat_threads.update_one(
-        {"_id": thread["_id"]},
-        {"$set": {
-            "accepted_offer_price": offer_price,
-            "accepted_buyer_id": buyer_id,
-            "offer_status": "accepted",
-            "agreed_price": offer_price,
-            "updated_at": now,
-        }}
-    )
+        # Mark other pending offers in this thread as superseded
+        await db.chat_messages.update_many(
+            {"thread_id": thread["_id"], "type": "offer", "_id": {"$ne": mid}, "offer_status": "pending"},
+            {"$set": {"offer_status": "superseded", "resolved_at": now}}
+        )
+
+        # Update thread with accepted offer price and status
+        await db.chat_threads.update_one(
+            {"_id": thread["_id"]},
+            {"$set": {
+                "accepted_offer_price": offer_price,
+                "accepted_buyer_id": buyer_id,
+                "offer_status": "accepted",
+                "agreed_price": offer_price,
+                "updated_at": now,
+            }}
+        )
 
     # Post system notification message into chat thread
     notice_text = f"Offer Accepted: Agreed price is ₹{int(offer_price)}. Proceed to payment with SafePay to reserve the item."
@@ -349,10 +402,13 @@ async def reject_offer(message_id: str, request: Request, user=Depends(get_curre
     offer_price = float(msg["offer_price"])
     buyer_id = msg["sender_id"]
 
-    await db.chat_messages.update_one(
-        {"_id": mid},
-        {"$set": {"offer_status": "rejected", "resolved_at": now}}
-    )
+    async with _offer_change(db, thread["_id"]):
+        changed = await db.chat_messages.update_one(
+            {"_id": mid, "offer_status": "pending"},
+            {"$set": {"offer_status": "rejected", "resolved_at": now}}
+        )
+        if not changed.matched_count:
+            raise HTTPException(409, detail={"code": "offer_closed", "message": "This offer is no longer pending."})
 
     notice_text = f"Offer of ₹{int(offer_price)} was declined by the seller."
     await db.chat_messages.insert_one({
@@ -446,7 +502,7 @@ async def list_threads(request: Request, user=Depends(get_current_user)):
             "listing_id": str(t["listing_id"]),
             "listing": lb,
             "other_user": other,
-            "last_message": t.get("last_message") or "",
+            "last_message": _notice_text(t.get("last_message")),
             "last_message_at": t.get("last_message_at") or t.get("updated_at") or 0,
             "updated_at": t.get("updated_at") or 0,
             "unread": unread,
@@ -553,7 +609,7 @@ async def get_messages(
             "thread_id": str(m["thread_id"]),
             "listing_id": str(m["listing_id"]),
             "sender_id": str(m["sender_id"]),
-            "message": m.get("message") or "",
+            "message": _notice_text(m.get("message")) if m.get("type") == "system" else m.get("message") or "",
             "offer_price": m.get("offer_price"),
             "offer_status": m.get("offer_status") or ("pending" if m.get("offer_price") is not None else None),
             "created_at": m.get("created_at") or 0,

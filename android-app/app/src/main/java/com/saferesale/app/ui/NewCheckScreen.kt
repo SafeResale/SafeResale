@@ -746,6 +746,8 @@ fun NewCheckScreen(
                                             modifier = Modifier.padding(12.dp),
                                             verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
+                                            Text(challanSummary(rcData?.get("challan") as? Map<*, *>),
+                                                style = MaterialTheme.typography.titleSmall)
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1613,4 +1615,11 @@ fun NewCheckScreen(
             }
         }
     }
+}
+internal fun challanSummary(summary: Map<*, *>?): String {
+    val amount = summary?.get("pending_amount") as? Number
+    val count = summary?.get("count") as? Number
+    if (summary?.get("status") != "available" || count == null || amount == null)
+        return "Challan details unavailable"
+    return "Pending challans  ·  ${count.toInt()}  ·  ${com.saferesale.app.ui.market.formatPrice(amount.toDouble())}"
 }

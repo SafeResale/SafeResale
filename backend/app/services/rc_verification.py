@@ -1,6 +1,6 @@
 """Vehicle RC Verification and AI Assessment Service.
 
-Integrates with the Parivahan vehicle registration API (deployed at https://vehicle-rc-api-lac.vercel.app/)
+Integrates with the Parivahan vehicle registration API (deployed at https://vehicle-rc-api-deploy.vercel.app/)
 and performs deep AI analysis of:
 - Ownership history and transfer chain risk
 - Vehicle age and depreciation tier
@@ -13,12 +13,14 @@ and performs deep AI analysis of:
 from typing import Any, Dict, List, Optional
 from datetime import datetime, date
 import re
+import asyncio
+import math
 import httpx
 import logging
 
 logger = logging.getLogger(__name__)
 
-VEHICLE_RC_API_BASE = "https://vehicle-rc-api-lac.vercel.app"
+VEHICLE_RC_API_BASE = "https://vehicle-rc-api-deploy.vercel.app"
 
 # Common Indian brand name normalizer
 MAKER_CLEANUP = {
@@ -88,7 +90,42 @@ def parse_date(date_str: Optional[str]) -> Optional[date]:
     return None
 
 
+async def _fetch_challan(plate: str) -> dict:
+    # Only the provider's unpaid total is authoritative. Payable and court
+    # can overlap with it. Never return owner data or individual offences.
+    unavailable = {"status": "unavailable", "pending_amount": None, "count": None}
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            response = await client.get(f"{VEHICLE_RC_API_BASE}/api/v1/challan/{plate}")
+            response.raise_for_status()
+            payload = response.json()
+            if not payload.get("found"):
+                return unavailable
+            data = payload["data"]
+            if normalize_plate(data["registration_number"]) != plate:
+                return unavailable
+            unpaid = data["totals"]["unpaid"]
+            count, amount = unpaid["count"], unpaid["amount"]
+            if (type(count) is not int or count < 0 or type(amount) not in (float, int)
+                    or not math.isfinite(amount) or amount < 0):
+                return unavailable
+            return {"status": "available", "pending_amount": amount, "count": count}
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
+        return unavailable
+
+
 async def fetch_vehicle_rc(registration_no: str) -> Dict[str, Any]:
+    plate = normalize_plate(registration_no)
+    if not plate:
+        return await _fetch_registration(plate)
+    record, challan = await asyncio.gather(_fetch_registration(plate), _fetch_challan(plate))
+    record["challan"] = challan
+    if record.get("found"):
+        record["data"]["challan"] = challan
+    return record
+
+
+async def _fetch_registration(registration_no: str) -> Dict[str, Any]:
     """Fetch vehicle RC details from the external Parivahan vehicle API."""
     plate = normalize_plate(registration_no)
     if not plate:
@@ -125,6 +162,9 @@ async def fetch_vehicle_rc(registration_no: str) -> Dict[str, Any]:
                         "message": f"No RC record found for registration plate '{plate}'.",
                         "registration_number": plate,
                     }
+            elif resp.status_code == 400:
+                return {"status": "error", "found": False, "registration_number": plate,
+                        "message": "Check the vehicle registration number."}
             elif resp.status_code == 404:
                 return {
                     "status": "error",

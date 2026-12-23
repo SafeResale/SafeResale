@@ -22,8 +22,8 @@ async def ping_db() -> bool:
 async def ensure_kyc_index(users):
     """Reserve each submitted document once, leaving ordinary accounts unrestricted."""
     await users.create_index(
-        [("kyc_id_type", 1), ("kyc_id_hash", 1)],
-        name="unique_kyc_claim_v2",
+        [("kyc_id_hash", 1)],
+        name="unique_kyc_hash_v3",
         unique=True,
         partialFilterExpression={"kyc_claim_v2": True},
     )

@@ -191,12 +191,14 @@ fun SellerKycScreen(
                                     step = 3
                                 } catch (e: retrofit2.HttpException) {
                                     otpError = when (e.code()) {
+                                        401 -> "Please sign in again."
                                         409 -> "This document is already linked to another SafeResale account. Sign in to that account or contact support."
                                         403 -> "Your seller check is already complete. Contact support to change your document."
                                         503 -> "Seller checks are temporarily unavailable. Please try again later."
                                         else -> "Could not save verification. Please try again."
                                     }
                                 } catch (e: Exception) {
+                                    if (e is kotlinx.coroutines.CancellationException) throw e
                                     otpError = "Could not save verification. Check your connection and retry."
                                 }
                             } else if (otp == "654321") {

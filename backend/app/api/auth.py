@@ -288,10 +288,10 @@ async def submit_kyc(body: KycIn, request: Request, user=Depends(get_current_use
     identity = {"kyc_id_type": update_data["kyc_id_type"], "kyc_id_hash": update_data["kyc_id_hash"]}
     # Existing records can have duplicates. Reserve them without rewriting any owner.
     # Concurrent new submissions are protected by the partial unique index.
-    if await db.users.find_one({**identity, "_id": {"$ne": uid}}, {"_id": 1}):
+    if await db.users.find_one({"kyc_id_hash": identity["kyc_id_hash"], "_id": {"$ne": uid}}, {"_id": 1}):
         raise HTTPException(409, detail={
             "code": "identity_already_registered",
-            "message": "This document is already linked to another SafeResale account.",
+            "message": "This ID has already been used by another account.",
         })
     update_data["kyc_claim_v2"] = True
     try:
@@ -302,7 +302,7 @@ async def submit_kyc(body: KycIn, request: Request, user=Depends(get_current_use
     except DuplicateKeyError:
         raise HTTPException(409, detail={
             "code": "identity_already_registered",
-            "message": "This document is already linked to another SafeResale account.",
+            "message": "This ID has already been used by another account.",
         }) from None
     if not result.matched_count:
         raise HTTPException(403, detail={

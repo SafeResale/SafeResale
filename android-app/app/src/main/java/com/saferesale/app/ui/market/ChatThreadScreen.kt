@@ -231,7 +231,9 @@ fun ChatThreadScreen(
         if (token.isNullOrBlank()) return
         scope.launch {
             try {
-                MarketplaceRepository.acceptOffer(token, messageId)
+                val accepted = MarketplaceRepository.acceptOffer(token, messageId)
+                acceptedOfferPrice = (accepted["accepted_offer_price"] as? Number)?.toDouble()
+                    ?: messages.firstOrNull { it.id == messageId }?.offer_price
                 load()
             } catch (e: Exception) {
                 error = e.message ?: "Failed to accept offer"
@@ -305,7 +307,8 @@ fun ChatThreadScreen(
     var handoverOpen by remember { mutableStateOf(false) }
     val canTrade = escrowReady && !loading && !blocked && currentUserId != null && listingSellerId != null &&
         escrowStatus in listOf(null, "pending", "cancelled")
-    val canOffer = canTrade && !isSellerOfListing && acceptedOfferPrice == null && !escrowLoading
+    val offerClosed = acceptedOfferPrice != null || messages.any { it.offer_status == "accepted" }
+    val canOffer = canTrade && !isSellerOfListing && !offerClosed && !escrowLoading
     LaunchedEffect(canOffer) {
         if (!canOffer) {
             showOffer = false
@@ -477,6 +480,12 @@ fun ChatThreadScreen(
                                         showOffer = false
                                         load()
                                     } catch (e: Exception) {
+                                        if (offer != null && (e as? retrofit2.HttpException)?.code() == 409) {
+                                            load()
+                                            error = if (acceptedOfferPrice != null) "An offer has already been accepted."
+                                                else "This offer could not be sent. Check the listing and try again."
+                                            return@launch
+                                        }
                                         val m = e.message ?: "Send failed"
                                         if (m.contains("blocked", ignoreCase = true)) blocked = true
                                         error = m
@@ -572,7 +581,7 @@ fun ChatThreadScreen(
                             msg = msg,
                             isMine = isMine,
                             isSeller = isSellerOfListing,
-                            canRespond = canTrade && acceptedOfferPrice == null,
+                            canRespond = canTrade && !offerClosed,
                             onAcceptOffer = { mid -> acceptOffer(mid) },
                             onRejectOffer = { mid -> rejectOffer(mid) },
                         )
