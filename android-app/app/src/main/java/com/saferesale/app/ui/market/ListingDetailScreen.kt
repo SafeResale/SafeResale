@@ -1369,10 +1369,10 @@ private fun DefectsForCategoryCard(category: String?) {
     }
 }
 
-private fun maskRegNo(reg: String?, category: String?): String {
+private fun maskRegNo(reg: String?): String {
     val raw = reg?.takeIf { it.isNotBlank() } ?: return "Unavailable"
-    if (raw.length < 6) return "****"
-    return raw.take(4) + "****" + raw.takeLast(4)
+    if (raw.length < 8) return "****"
+    return raw.take(2) + "*".repeat(raw.length - 6) + raw.takeLast(4)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -1380,7 +1380,7 @@ private fun maskRegNo(reg: String?, category: String?): String {
 private fun RtoDetailsCard(listing: MarketListing, onBookInspection: (String) -> Unit = {}) {
     var show by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     val reg = listing.registration_no
-    val masked = maskRegNo(reg, listing.category)
+    val masked = maskRegNo(reg)
     val comp = listing.compliance
     val rcVer = listing.rc_verification
 
@@ -1395,10 +1395,23 @@ private fun RtoDetailsCard(listing: MarketListing, onBookInspection: (String) ->
     @Suppress("UNCHECKED_CAST")
     val regInfo = rcData?.get("registration") as? Map<String, Any>
 
-    val isRealVerified = aiAnalysis?.get("verified") == true || comp?.get("demo") == false || rcVer?.get("status") == "verified"
+    val isRealVerified = comp?.get("demo") != true && (aiAnalysis?.get("verified") == true || rcVer?.get("status") == "verified" || comp?.get("demo") == false)
 
-    val challan = comp?.takeUnless { it["demo"] == true }?.get("challan") as? Map<*, *>
+    val challan = if (comp?.get("demo") == true) null else
+        (comp?.get("challan") ?: rcData?.get("challan")) as? Map<*, *>
     val challanLabel = com.saferesale.app.ui.challanSummary(challan)
+    fun validity(key: String): String {
+        val record = comp?.get(key) as? Map<*, *>
+        val date = (record?.get("valid_till") ?: aiAnalysis?.get("${key}_upto")) as? String
+        val valid = when (record?.get("status")?.toString()?.lowercase()) {
+            "active", "valid" -> true
+            "expired" -> false
+            else -> aiAnalysis?.get("${key}_valid") as? Boolean
+        }
+        return com.saferesale.app.ui.vehicleValidity(valid, date)
+    }
+    val fitness = validity("fitness")
+    val insurance = validity("insurance")
 
     Surface(shape = RoundedCornerShape(14.dp), color = Color.White, border = BorderStroke(1.dp, Color(0x21000000))) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
@@ -1411,7 +1424,7 @@ private fun RtoDetailsCard(listing: MarketListing, onBookInspection: (String) ->
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    if (isRealVerified) "Parivahan RC & AI Assessment" else "RTO & Compliance",
+                    if (isRealVerified) "Vehicle record" else "RTO & Compliance",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
@@ -1431,17 +1444,14 @@ private fun RtoDetailsCard(listing: MarketListing, onBookInspection: (String) ->
             }
             Spacer(Modifier.height(6.dp))
 
+            Text(challanLabel, style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(6.dp))
             if (isRealVerified) {
-                val score = (aiAnalysis?.get("trust_score") as? Number)?.toInt() ?: 75
+                val score = ((aiAnalysis?.get("trust_score") ?: comp?.get("trust_score")) as? Number)?.toInt()
                 val maker = aiAnalysis?.get("suggested_brand") ?: veh?.get("maker") ?: comp?.get("maker") ?: ""
                 val model = aiAnalysis?.get("suggested_model") ?: veh?.get("model") ?: comp?.get("model") ?: ""
                 val ownerSerial = aiAnalysis?.get("owner_serial") ?: owner?.get("serial") ?: comp?.get("owner") ?: "Owner"
                 val rtoCity = aiAnalysis?.get("registered_city") ?: regInfo?.get("city") ?: comp?.get("rto") ?: ""
-                val isFit = aiAnalysis?.get("fitness_valid") == true
-                val isIns = aiAnalysis?.get("insurance_valid") == true
-                val fitDate = aiAnalysis?.get("fitness_upto")?.toString() ?: ""
-                val insDate = aiAnalysis?.get("insurance_upto")?.toString() ?: ""
-
                 Text(
                     "$maker $model",
                     style = MaterialTheme.typography.bodyMedium,
@@ -1472,33 +1482,9 @@ private fun RtoDetailsCard(listing: MarketListing, onBookInspection: (String) ->
                             )
                         }
                     }
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = if (isFit) Color(0xFFE0F2FE) else MaterialTheme.colorScheme.errorContainer
-                    ) {
+                    if (score != null) Surface(shape = RoundedCornerShape(6.dp), color = Color(0xFFFEF3C7)) {
                         Text(
-                            if (isFit) "Fitness Valid ($fitDate)" else "Fitness Expired",
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isFit) Color(0xFF0369A1) else MaterialTheme.colorScheme.error,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = if (isIns) Color(0xFFDCFCE7) else Color(0xFFFEE2E2)
-                    ) {
-                        Text(
-                            if (isIns) "Insurance Valid ($insDate)" else "Insurance Expired",
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isIns) Color(0xFF15803D) else Color(0xFFB91C1C),
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                    Surface(shape = RoundedCornerShape(6.dp), color = Color(0xFFFEF3C7)) {
-                        Text(
-                            "AI Trust: $score/100",
+                            "RC score $score/100",
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
@@ -1507,6 +1493,12 @@ private fun RtoDetailsCard(listing: MarketListing, onBookInspection: (String) ->
                     }
                 }
 
+                Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Fitness  $fitness", style = MaterialTheme.typography.bodySmall,
+                        color = if (fitness.startsWith("Expired")) MaterialTheme.colorScheme.error else BrandInk)
+                    Text("Insurance  $insurance", style = MaterialTheme.typography.bodySmall,
+                        color = if (insurance.startsWith("Expired")) MaterialTheme.colorScheme.error else BrandInk)
+                }
                 val aiSummary = aiAnalysis?.get("overall_summary")?.toString() ?: comp?.get("ai_summary")?.toString()
                 if (!aiSummary.isNullOrBlank()) {
                     Spacer(Modifier.height(8.dp))
@@ -1572,11 +1564,10 @@ private fun RtoDetailsCard(listing: MarketListing, onBookInspection: (String) ->
             } else {
                 Text("Registration details unavailable", style = MaterialTheme.typography.bodyMedium)
             }
-            Text(challanLabel, Modifier.padding(top = 10.dp), style = MaterialTheme.typography.titleSmall)
             Spacer(Modifier.height(10.dp))
             Button(onClick = { show = true }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp)) {
                 Icon(Icons.Filled.Visibility, null, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(6.dp))
-                Text(if (isRealVerified) "View Complete RC & AI Assessment" else "View RTO Details")
+                Text(if (isRealVerified) "View RC and challans" else "View RTO Details")
             }
         }
     }
@@ -1593,7 +1584,7 @@ private fun RtoDetailsCard(listing: MarketListing, onBookInspection: (String) ->
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(Modifier.width(8.dp))
-                    Text(if (isRealVerified) "Parivahan Vehicle RC Assessment" else "RTO Details")
+                    Text(if (isRealVerified) "Vehicle details" else "RTO Details")
                 }
             },
             text = {
@@ -1601,15 +1592,19 @@ private fun RtoDetailsCard(listing: MarketListing, onBookInspection: (String) ->
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    Text(challanLabel, style = MaterialTheme.typography.titleSmall)
                     if (isRealVerified) {
-                        Text("Registration: ${reg ?: "—"} (masked: $masked)", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                        Text("Registration: $masked", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
                         Text("Vehicle: ${veh?.get("maker") ?: ""} ${veh?.get("model") ?: ""}", style = MaterialTheme.typography.bodySmall)
-                        Text("Owner: ${aiAnalysis?.get("owner_serial") ?: owner?.get("serial") ?: "Owner"} (${aiAnalysis?.get("masked_owner_name") ?: "Verified"})", style = MaterialTheme.typography.bodySmall)
+                        Text("Ownership: ${aiAnalysis?.get("owner_serial") ?: owner?.get("serial") ?: "Unavailable"}", style = MaterialTheme.typography.bodySmall)
                         Text("RTO: ${regInfo?.get("rto") ?: aiAnalysis?.get("registered_rto") ?: "—"}", style = MaterialTheme.typography.bodySmall)
                         Text("Class: ${veh?.get("class") ?: "—"} • Fuel: ${veh?.get("fuel_type") ?: "—"} • Norms: ${veh?.get("fuel_norms") ?: "—"}", style = MaterialTheme.typography.bodySmall)
                         Text("Engine: ${veh?.get("engine_number") ?: "—"} • Chassis: ${veh?.get("chassis_number") ?: "—"}", style = MaterialTheme.typography.bodySmall)
-                        Text("Fitness: Till ${aiAnalysis?.get("fitness_upto") ?: "—"} (${if (aiAnalysis?.get("fitness_valid") == true) "Active" else "Expired"})", style = MaterialTheme.typography.bodySmall)
-                        Text("Insurance: ${aiAnalysis?.get("insurance_company") ?: "—"} • Till ${aiAnalysis?.get("insurance_upto") ?: "—"} (${if (aiAnalysis?.get("insurance_valid") == true) "Active" else "Expired"})", style = MaterialTheme.typography.bodySmall)
+                        Text("Fitness: $fitness", style = MaterialTheme.typography.bodySmall)
+                        Text("Insurance: $insurance", style = MaterialTheme.typography.bodySmall)
+                        (aiAnalysis?.get("insurance_company") as? String)?.takeIf { it.isNotBlank() }?.let {
+                            Text(it, style = MaterialTheme.typography.bodySmall)
+                        }
 
                         @Suppress("UNCHECKED_CAST")
                         val highlights = aiAnalysis?.get("highlights") as? List<String>
@@ -1641,10 +1636,9 @@ private fun RtoDetailsCard(listing: MarketListing, onBookInspection: (String) ->
                             }
                         }
                     } else {
-                        Text("Registration: ${reg ?: "—"} (masked: $masked)", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                        Text("Registration: $masked", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
                         Text("Registration details unavailable")
                     }
-                    Text(challanLabel, style = MaterialTheme.typography.titleSmall)
                 }
             },
             confirmButton = {
