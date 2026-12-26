@@ -145,6 +145,7 @@ data class ContactRequest(
 
 // ── Chat ──
 data class ChatThread(
+    val readOnly: Boolean = false,
     val thread_id: String = "",
     val listing_id: String = "",
     val listing: ChatListingBrief? = null,

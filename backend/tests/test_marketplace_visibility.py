@@ -86,6 +86,7 @@ def test_checkout_requires_active_listing(monkeypatch, status):
 def test_no_new_chat_or_offer_for_blocked_item(monkeypatch, offer):
     from app.api import chat
     db = MagicMock()
+    db.escrows.find_one = AsyncMock(return_value=None)
     db.listings.find_one = AsyncMock(return_value={"status": "blocked", "seller_id": ObjectId()})
     db.chat_blocks.find_one = AsyncMock(return_value=None)
     db.chat_threads.find_one = AsyncMock(return_value={"_id": ObjectId()} if offer else None)
@@ -133,6 +134,7 @@ def test_invalid_radius_fails_closed(args):
 def test_seller_chat_uses_selected_buyer_only(monkeypatch):
     from app.api import chat
     db = MagicMock()
+    db.escrows.find_one = AsyncMock(return_value=None)
     monkeypatch.setattr(chat, "get_db", lambda: db)
     monkeypatch.setattr(chat, "_ensure_indexes", AsyncMock())
     seller, lid, a, b = (ObjectId() for _ in range(4))

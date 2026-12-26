@@ -26,6 +26,7 @@ import com.saferesale.app.domain.model.UserProfile
 import com.saferesale.app.domain.model.UserProfileDetails
 
 data class ChatMessagesResult(
+    val readOnly: Boolean,
     val messages: List<ChatMessage>,
     val total: Int,
     val otherUserName: String? = null,
@@ -160,6 +161,7 @@ object MarketplaceRepository {
             val listingMap = m["listing"] as? Map<String, Any>
             val otherMap = m["other_user"] as? Map<String, Any>
             ChatThread(
+                readOnly = m["read_only"] == true || listingMap?.get("status") == "sold",
                 thread_id = m["thread_id"]?.toString() ?: "",
                 listing_id = m["listing_id"]?.toString() ?: "",
                 listing = listingMap?.let {
@@ -221,6 +223,7 @@ object MarketplaceRepository {
         val oStatus = raw["offer_status"]?.toString()
 
         return ChatMessagesResult(
+            readOnly = raw["read_only"] == true,
             messages = msgs,
             total = total,
             otherUserName = otherName,

@@ -161,18 +161,37 @@ class MainActivity : ComponentActivity(), PaymentResultWithDataListener {
                             nav.navigate("main") { popUpTo("auth") { inclusive = true } }
                         })
                     }
-                    composable("main") {
+                    composable("main") { entry ->
+                        val scope = rememberCoroutineScope()
+                        var checkingSeller by remember(token) { mutableStateOf(false) }
                         MarketMainScreen(
                             nearby = nearby,
                             onVerifySeller = { nav.navigate("profile_kyc") },
                             token = token,
-                            onStartCheck = {
-                                // Gate the sell flow behind a one-time seller KYC step.
-                                // Buyers who never sell are not affected.
-                                if (TokenStore.kycDone(context)) {
-                                    nav.navigate("newcheck")
-                                } else {
-                                    nav.navigate("seller_kyc")
+                            onStartCheck = sell@{
+                                val session = token ?: return@sell
+                                if (checkingSeller) return@sell
+                                checkingSeller = true
+                                scope.launch {
+                                    try {
+                                        val status = try {
+                                            kotlinx.coroutines.withTimeoutOrNull(2500L) {
+                                                MarketplaceRepository.profile(session).kyc_status
+                                            }
+                                        } catch (e: kotlinx.coroutines.CancellationException) {
+                                            throw e
+                                        } catch (_: Exception) {
+                                            null
+                                        }
+                                        if (session != token || nav.currentBackStackEntry != entry) return@launch
+                                        // KYC is optional for listing. Only prompt on a confirmed incomplete profile.
+                                        val prompt = status != null && status != "approved"
+                                        nav.navigate(if (prompt) "seller_kyc" else "newcheck") {
+                                            launchSingleTop = true
+                                        }
+                                    } finally {
+                                        checkingSeller = false
+                                    }
                                 }
                             },
                             onOpenListing = { id -> nav.navigate("listing/$id") },

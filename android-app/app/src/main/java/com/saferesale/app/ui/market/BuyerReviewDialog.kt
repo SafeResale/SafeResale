@@ -20,7 +20,7 @@ internal fun BuyerReviewDialog(dismiss: () -> Unit, report: () -> Unit, submit: 
         title = { Text("Review your purchase") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Submitting confirms you received the item and releases the test payout to the seller. No real money moves.")
+                Text("Submitting confirms you received the item and releases the test payout to the seller. Both of you can still read this chat, but neither can send new messages. No real money moves.")
                 Text("Rate the item out of 5")
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     for (i in 1..5) FilterChip(selected = rating == i, onClick = { rating = i },
@@ -38,6 +38,7 @@ internal fun BuyerReviewDialog(dismiss: () -> Unit, report: () -> Unit, submit: 
                 busy = true
                 scope.launch {
                     try { submit(rating, comment.trim()) }
+                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
                     catch (e: Exception) { failed = true }
                     finally { busy = false }
                 }

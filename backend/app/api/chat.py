@@ -101,6 +101,18 @@ def _is_blocked_sync(blocks, a: ObjectId, b: ObjectId) -> bool:
 
 # ── POST /chat/listings/{listing_id}/send ───────────────────────────
 
+async def _chat_read_only(db, lid, listing):
+    # A release may already be committed while the listing update is still pending.
+    if listing and listing.get("status") == "sold":
+        return True
+    return await db.escrows.find_one({"listing_id": lid, "status": "released"}, {"_id": 1}) is not None
+
+
+async def _require_open_chat(db, lid, listing):
+    if await _chat_read_only(db, lid, listing):
+        raise HTTPException(410, detail={"code": "chat_closed", "message": "Item sold. This conversation is read-only."})
+
+
 @router.post("/listings/{listing_id}/send", status_code=201)
 async def send_message(listing_id: str, body: SendIn, request: Request, user=Depends(get_current_user)):
     from app.core.rate_limit import check_rate_limit
@@ -121,6 +133,7 @@ async def send_message(listing_id: str, body: SendIn, request: Request, user=Dep
     if not listing:
         raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Listing not found"})
 
+    await _require_open_chat(db, lid, listing)
     seller_id = listing.get("seller_id")
     # seller_id may be stored as ObjectId or string
     if isinstance(seller_id, str):
@@ -288,6 +301,8 @@ async def accept_offer(message_id: str, request: Request, user=Depends(get_curre
     seller_id = thread.get("seller_id")
     if str(seller_id) != user["sub"]:
         raise HTTPException(status_code=403, detail={"code": "forbidden", "message": "Only the seller can accept offers"})
+    lid = thread["listing_id"]
+    await _require_open_chat(db, lid, await db.listings.find_one({"_id": lid}, {"status": 1}))
 
     if msg.get("offer_status") == "accepted":
         return {
@@ -394,6 +409,8 @@ async def reject_offer(message_id: str, request: Request, user=Depends(get_curre
     seller_id = thread.get("seller_id")
     if str(seller_id) != user["sub"]:
         raise HTTPException(status_code=403, detail={"code": "forbidden", "message": "Only the seller can reject offers"})
+    lid = thread["listing_id"]
+    await _require_open_chat(db, lid, await db.listings.find_one({"_id": lid}, {"status": 1}))
 
     if msg.get("offer_status") == "rejected":
         return {"success": True, "message_id": message_id, "offer_status": "rejected", "message": "Offer already rejected"}
@@ -453,6 +470,9 @@ async def list_threads(request: Request, user=Depends(get_current_user)):
     await _ensure_indexes(db)
     uid = _oid(user["sub"])
     threads = await db.chat_threads.find({"participants": uid}).sort("updated_at", -1).to_list(100)
+    released = set(await db.escrows.distinct("listing_id", {
+        "listing_id": {"$in": [t["listing_id"] for t in threads]}, "status": "released",
+    })) if threads else set()
     out = []
     for t in threads:
         lid = t["listing_id"]
@@ -499,6 +519,7 @@ async def list_threads(request: Request, user=Depends(get_current_user)):
         is_selling = str(seller_id) == user["sub"] if seller_id else False
         out.append({
             "thread_id": str(t["_id"]),
+            "read_only": listing.get("status") == "sold" or lid in released,
             "listing_id": str(t["listing_id"]),
             "listing": lb,
             "other_user": other,
@@ -529,6 +550,9 @@ async def get_messages(
     lid = _oid(listing_id)
     uid = _oid(user["sub"])
 
+    listing_doc = await db.listings.find_one({"_id": lid})
+    read_only = await _chat_read_only(db, lid, listing_doc)
+
     # Resolve thread
     # with_user / buyer_id hints for seller viewing a specific buyer thread
     hint = with_user or buyer_id
@@ -550,7 +574,7 @@ async def get_messages(
         # find threads where user participates for this listing
         candidates = await db.chat_threads.find({"listing_id": lid, "participants": uid}).sort("updated_at", -1).to_list(100)
         if not candidates:
-            return {"messages": [], "total": 0, "page": page, "page_size": page_size, "thread_id": None}
+            return {"messages": [], "read_only": read_only, "total": 0, "page": page, "page_size": page_size, "thread_id": None}
         if len(candidates) == 1:
             thread = candidates[0]
         else:
@@ -558,7 +582,7 @@ async def get_messages(
                 "message": "Select a buyer from your inbox."})
 
     if thread is None:
-        return {"messages": [], "total": 0, "page": page, "page_size": page_size, "thread_id": None}
+        return {"messages": [], "read_only": read_only, "total": 0, "page": page, "page_size": page_size, "thread_id": None}
 
     thread_id = thread["_id"]
     total = await db.chat_messages.count_documents({"thread_id": thread_id})
@@ -593,7 +617,6 @@ async def get_messages(
             pass
 
     listing_data = {"id": str(lid), "title": "Product", "price": 0.0, "seller_id": str(seller_id) if seller_id else ""}
-    listing_doc = await db.listings.find_one({"_id": lid})
     if listing_doc:
         listing_data = {
             "id": str(listing_doc["_id"]),
@@ -618,6 +641,7 @@ async def get_messages(
         })
     return {
         "messages": out,
+        "read_only": read_only,
         "total": total,
         "page": page,
         "page_size": page_size,

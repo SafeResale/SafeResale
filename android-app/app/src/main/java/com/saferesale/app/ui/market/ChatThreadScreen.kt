@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Shield
@@ -87,6 +88,16 @@ fun ChatThreadScreen(
     var acceptedOfferPrice by remember { mutableStateOf<Double?>(null) }
     var listingSellerId by remember { mutableStateOf<String?>(null) }
     val escrowStatus = escrowOrder?.get("status")?.toString()?.lowercase()
+    var readOnly by remember(listingId, peer, token) { mutableStateOf(false) }
+    val messagingDisabled = readOnly || escrowStatus == "released"
+
+    fun handleChatFailure(e: Throwable): Boolean {
+        if (e is kotlinx.coroutines.CancellationException) throw e
+        if ((e as? retrofit2.HttpException)?.code() != 410) return false
+        readOnly = true
+        return true
+    }
+
     val heldAmount = (escrowOrder?.get("amount") as? Number)?.toInt() ?: 0
     val isBuyer = escrowOrder?.get("user_role") == "buyer" || (escrowOrder?.get("buyer_id")?.toString() == currentUserId)
     val deliveryOtp = escrowOrder?.get("delivery_otp")?.toString()
@@ -127,6 +138,7 @@ fun ChatThreadScreen(
         if (token.isNullOrBlank()) return
         try {
             val result = MarketplaceRepository.getMessages(token, listingId, page = 1, pageSize = 100, withUser = peer)
+            if (result.readOnly) readOnly = true
             messages = result.messages
             if (!result.otherUserName.isNullOrBlank()) {
                 otherName = result.otherUserName
@@ -163,6 +175,7 @@ fun ChatThreadScreen(
             }
             error = null
         } catch (e: Exception) {
+            if (handleChatFailure(e)) return
             val msg = e.message ?: "Could not load messages"
             if (msg.contains("blocked", ignoreCase = true) || msg.contains("403")) blocked = true
             error = msg
@@ -236,6 +249,7 @@ fun ChatThreadScreen(
                     ?: messages.firstOrNull { it.id == messageId }?.offer_price
                 load()
             } catch (e: Exception) {
+                if (handleChatFailure(e)) return@launch
                 error = e.message ?: "Failed to accept offer"
             }
         }
@@ -248,6 +262,7 @@ fun ChatThreadScreen(
                 MarketplaceRepository.rejectOffer(token, messageId)
                 load()
             } catch (e: Exception) {
+                if (handleChatFailure(e)) return@launch
                 error = e.message ?: "Failed to decline offer"
             }
         }
@@ -269,13 +284,16 @@ fun ChatThreadScreen(
         }
     }
 
-    // Poll every 3s
-    LaunchedEffect(listingId, peer, token) {
+    // Keep the final history on screen without polling a completed conversation.
+    LaunchedEffect(listingId, peer, token, readOnly) {
+        if (readOnly) return@LaunchedEffect
         while (isActive) {
             delay(3000)
             if (!token.isNullOrBlank() && !blocked) {
                 runCatching { MarketplaceRepository.getMessages(token, listingId, page = 1, pageSize = 100, withUser = peer) }
+                    .onFailure { handleChatFailure(it) }
                     .onSuccess { result ->
+                        if (result.readOnly) readOnly = true
                         val msgs = result.messages
                         if (msgs.size > messages.size && messages.isNotEmpty()) {
                             val newMsgs = msgs.takeLast(msgs.size - messages.size)
@@ -305,7 +323,7 @@ fun ChatThreadScreen(
 
     val isSellerOfListing = currentUserId != null && listingSellerId != null && currentUserId == listingSellerId
     var handoverOpen by remember { mutableStateOf(false) }
-    val canTrade = escrowReady && !loading && !blocked && currentUserId != null && listingSellerId != null &&
+    val canTrade = !messagingDisabled && escrowReady && !loading && !blocked && currentUserId != null && listingSellerId != null &&
         escrowStatus in listOf(null, "pending", "cancelled")
     val offerClosed = acceptedOfferPrice != null || messages.any { it.offer_status == "accepted" }
     val canOffer = canTrade && !isSellerOfListing && !offerClosed && !escrowLoading
@@ -347,7 +365,9 @@ fun ChatThreadScreen(
                         IconButton(onClick = { safetyOpen = true }) { Icon(Icons.Default.Security, "Chat safety tips") }
                     }
 
-                    if (escrowFailed) {
+                    if (messagingDisabled) {
+                        // The read-only footer replaces transaction actions.
+                    } else if (escrowFailed) {
                         OrderStrip("SafePay unavailable", "Check your connection") {
                             TextButton(onClick = { refreshEscrow() }) { Text("Retry") }
                         }
@@ -364,7 +384,19 @@ fun ChatThreadScreen(
             }
         },
         bottomBar = {
-            Surface(
+            if (messagingDisabled) {
+                Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
+                    Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(18.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Icon(Icons.Default.Lock, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Column {
+                            Text("Item sold", style = MaterialTheme.typography.titleSmall)
+                            Text("You can still read this chat. Messages and offers are disabled.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            } else if (!loading) Surface(
                 shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
                 shadowElevation = 3.dp,
                 color = MaterialTheme.colorScheme.surface,
@@ -480,6 +512,7 @@ fun ChatThreadScreen(
                                         showOffer = false
                                         load()
                                     } catch (e: Exception) {
+                                        if (handleChatFailure(e)) return@launch
                                         if (offer != null && (e as? retrofit2.HttpException)?.code() == 409) {
                                             load()
                                             error = if (acceptedOfferPrice != null) "An offer has already been accepted."
@@ -552,9 +585,9 @@ fun ChatThreadScreen(
                     Box(Modifier.size(70.dp).clip(CircleShape).background(BrandInk), contentAlignment = Alignment.Center) {
                         Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(30.dp), tint = BrandLime)
                     }
-                    Text(if (blocked) "Chat unavailable" else "Start a conversation", Modifier.padding(top = 16.dp),
+                    Text(if (messagingDisabled) "No messages" else if (blocked) "Chat unavailable" else "Start a conversation", Modifier.padding(top = 16.dp),
                         style = MaterialTheme.typography.headlineSmall)
-                    if (!blocked && input.isBlank() && !showOffer) {
+                    if (!messagingDisabled && !blocked && input.isBlank() && !showOffer) {
                         Text("Tap to draft a message", Modifier.padding(top = 6.dp, bottom = 12.dp),
                             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         val prompts = if (isSellerOfListing) listOf("Yes, it’s still available.", "When would you like to meet?")
@@ -591,19 +624,20 @@ fun ChatThreadScreen(
         }
     }
 
-    if (handoverOpen && escrowStatus == "held" && escrowOrder?.get("handover_at") != null) {
+    if (!messagingDisabled && handoverOpen && escrowStatus == "held" && escrowOrder?.get("handover_at") != null) {
         if (isBuyer) BuyerReviewDialog(
             dismiss = { handoverOpen = false },
             report = { handoverOpen = false; showDisputeDialog = true }
         ) { rating, comment ->
             val id = requireNotNull(escrowOrder?.get("_id")).toString()
             val result = MarketplaceRepository.confirmEscrowReceived(token, id, rating, comment)
-            escrowOrder = result["escrow"] as? Map<String, Any>
+            readOnly = true
             handoverOpen = false
-            refreshEscrow()
-            load()
+            escrowOrder = result["escrow"] as? Map<String, Any>
+            // Fetch the receipt in the screen scope, which survives dialog dismissal.
+            scope.launch { load() }
         }
-    } else if (handoverOpen && escrowStatus == "held") {
+    } else if (!messagingDisabled && handoverOpen && escrowStatus == "held") {
         ModalBottomSheet(onDismissRequest = { handoverOpen = false }) {
             Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(12.dp)) {
                     Surface(
@@ -795,8 +829,8 @@ fun ChatThreadScreen(
             }
         }
     }
-    LaunchedEffect(escrowStatus) {
-        if (escrowStatus != "held") {
+    LaunchedEffect(escrowStatus, messagingDisabled) {
+        if (messagingDisabled || escrowStatus != "held") {
             handoverOpen = false
             showDisputeDialog = false
             sellerOtpInput = ""

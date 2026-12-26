@@ -187,7 +187,7 @@ fun SellerKycScreen(
                                             ApiClient.service.updateMe(mapOf("name" to verifiedName), "Bearer $token")
                                         }
                                     }
-                                    TokenStore.setKycDone(ctx, verifiedName)
+                                    TokenStore.cacheKycName(ctx, verifiedName)
                                     step = 3
                                 } catch (e: retrofit2.HttpException) {
                                     otpError = when (e.code()) {

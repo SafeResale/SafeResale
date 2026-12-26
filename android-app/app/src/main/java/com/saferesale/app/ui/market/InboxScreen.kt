@@ -68,6 +68,7 @@ fun InboxScreen(
             threads = data
             error = null
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             error = e.message ?: "Could not load conversations"
         } finally {
             loading = false
@@ -242,7 +243,8 @@ private fun ModernThreadCard(token: String?, thread: ChatThread, onClick: () -> 
                     Text(timeAgo(thread.updated_at.takeIf { it != 0.0 } ?: thread.last_message_at),
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Text(thread.listing?.title?.ifBlank { "Listing" } ?: "Listing",
+                val title = thread.listing?.title?.ifBlank { "Listing" } ?: "Listing"
+                Text(if (thread.readOnly) "Sold  \u00b7  $title" else title,
                     style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(thread.last_message, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,

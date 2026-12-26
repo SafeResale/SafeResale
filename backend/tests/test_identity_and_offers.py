@@ -92,3 +92,48 @@ async def test_paid_thread_cannot_change_price():
     assert db.escrows.find_one.call_args.args[0] == {
         "listing_id": lid, "buyer_id": buyer, "status": {"$in": ["held", "in_review", "released"]}}
     db.chat_threads.update_one.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sold", [True, False])
+async def test_purchase_preserves_history_but_disables_messages_and_offers(monkeypatch, sold):
+    db = MagicMock()
+    seller, buyer, lid, tid, mid = [ObjectId() for _ in range(5)]
+    thread = {"_id": tid, "listing_id": lid, "seller_id": seller, "buyer_id": buyer}
+    monkeypatch.setattr(chat, "get_db", lambda: db)
+    monkeypatch.setattr(chat, "_ensure_indexes", AsyncMock())
+    monkeypatch.setattr("app.core.rate_limit.check_rate_limit", AsyncMock())
+    db.listings.find_one = AsyncMock(return_value={"_id": lid, "title": "Test item", "seller_id": seller, "status": "sold" if sold else "published"})
+    # Exercise a legacy sale and a release committed just before the listing status update.
+    db.escrows.find_one = AsyncMock(return_value=None if sold else {"listing_id": lid})
+    db.escrows.distinct = AsyncMock(return_value=[] if sold else [lid])
+    db.chat_threads.find.return_value.sort.return_value.to_list = AsyncMock(return_value=[thread])
+    db.chat_threads.find_one = AsyncMock(return_value=thread)
+    db.chat_messages.find_one = AsyncMock(return_value={"thread_id": tid, "type": "offer", "offer_price": 900})
+    db.users.find_one = AsyncMock(side_effect=lambda q: {
+        "_id": q["_id"], "name": "Seller" if q["_id"] == seller else "Buyer"})
+    db.chat_messages.count_documents = AsyncMock(return_value=1)
+    history = [{"_id": mid, "listing_id": lid, "thread_id": tid, "sender_id": buyer, "message": "Original message"}]
+    db.chat_messages.find.return_value.sort.return_value.skip.return_value.limit.return_value.to_list = AsyncMock(return_value=history)
+    db.chat_messages.update_many = AsyncMock()
+    db.chat_threads.update_one = AsyncMock()
+    for uid in (seller, buyer):
+        account = {"sub": str(uid)}
+        expected_peer = "Seller" if uid == buyer else "Buyer"
+        inbox = await chat.list_threads(None, account)
+        assert inbox["threads"][0]["read_only"] is True
+        assert inbox["threads"][0]["other_user"]["name"] == expected_peer
+        result = await chat.get_messages(str(lid), MagicMock(query_params={}), page=1, page_size=20,
+                                         with_user=None, buyer_id=None, user=account)
+        assert result["read_only"] is True
+        assert result["listing"]["title"] == "Test item"
+        assert result["other_user"]["name"] == expected_peer
+        assert result["messages"][0]["message"] == "Original message"
+        with pytest.raises(HTTPException) as send_error:
+            await chat.send_message(str(lid), chat.SendIn(message="test"), None, account)
+        assert send_error.value.status_code == 410
+    for action in (chat.accept_offer, chat.reject_offer):
+        with pytest.raises(HTTPException) as offer_error:
+            await action(str(mid), None, {"sub": str(seller)})
+        assert offer_error.value.status_code == 410
+    db.chat_messages.insert_one.assert_not_called()

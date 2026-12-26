@@ -321,7 +321,7 @@ fun ListingDetailScreen(
                                 Spacer(Modifier.width(8.dp))
                                 Column {
                                     Text("SafePay Handover Completed", fontWeight = FontWeight.Bold, color = Color(0xFF166534))
-                                    Text("Demo order complete. No money was transferred.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF15803D))
+                                    Text("Your chat history is available in Messages. No money was transferred.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF15803D))
                                 }
                             }
                         }
